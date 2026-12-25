@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
 import { join } from "node:path";
-import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, guestPaths, sizeText, dateText, transfer, cancel, abandon } from "../mods/file-transfer/transfer.js";
+import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, guestPaths, onWindowsDisk, sizeText, dateText, transfer, cancel, abandon } from "../mods/file-transfer/transfer.js";
 
 const ON = "box";
 let root, sshd, port, machine, host, slow = false, started = [];
@@ -90,6 +90,14 @@ test("Windows paths become the WSL distribution's", async () => {
     ["/mnt/c/a b.txt", "/mnt/c/a b.txt", "/home/me/ż.txt", "/x", "/y", "/home/me/z"]);
   assert.deepEqual(asked, Array(2).fill(["wslpath", "-a", "-u", "C:\\a b.txt"]));
   await assert.rejects(guestPaths(wsl, ["\\\\wsl.localhost\\Debian\\x"]), /wslpath: no/);
+});
+
+test("knows Windows disks from the WSL distribution's own", async () => {
+  const says = (stdout, code = 0) => onWindowsDisk({ exec: async (cmd, args) => { assert.deepEqual([cmd, ...args], ["wslpath", "-w", "/some/folder"]); return { code, stdout, stderr: "" }; } }, "/some/folder");
+  for (const path of ["C:\\\n", "d:\\a b\n", "\\\\nas\\share\n"]) assert.equal(await says(path), true, path);
+  for (const path of ["\\\\wsl.localhost\\Ubuntu\\home\n", "\\\\wsl$\\Ubuntu\\home\n"]) assert.equal(await says(path), false, path);
+  assert.equal(await says("", 127), false);
+  assert.equal(await onWindowsDisk({ exec: async () => { throw new Error("cannot run wslpath"); } }, "/x"), false);
 });
 
 test("only the first of two names that may be one file can replace it", () => {

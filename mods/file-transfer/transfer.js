@@ -77,6 +77,14 @@ export async function guestPaths(host, paths) {
   return out;
 }
 
+/** Whether a folder of this computer, as Linux sees it, is on a Windows disk or share (in WSL). */
+export async function onWindowsDisk(host, folder) {
+  // Not in WSL: there is no wslpath. The mount point says nothing, it can be changed.
+  const r = await host.exec("wslpath", ["-w", folder], { timeout: 30000 }).catch(() => null);
+  if (!r || r.code !== 0) return false;
+  return /^[a-z]:/i.test(r.stdout) || /^\\\\(?!wsl\.localhost\\|wsl\$\\)/i.test(r.stdout);
+}
+
 /** The SSH address of a machine from `hc machine ls`. */
 export async function findMachine(host, name) {
   const r = check(await host.hc(["machine", "ls", "--json"]), "Cannot list machines");

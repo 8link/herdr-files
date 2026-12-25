@@ -5,7 +5,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { exec, hc, panes, terminals, focused, pickFiles, pickFolder, props, closeOverlay, theme, window, settings, home, shared, setShared, notify, checking } from "herdr";
-import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, baseName, joinPath, badLocalName, guestPaths, sizeText, dateText, LIST_LIMIT } from "./transfer.js";
+import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, baseName, joinPath, badLocalName, guestPaths, onWindowsDisk, sizeText, dateText, LIST_LIMIT } from "./transfer.js";
 
 const message = (e) => String(e?.message ?? e);
 const LAST_FOLDER = "file-transfer.folder";
@@ -144,11 +144,16 @@ export default class FileTransfer extends View {
   download(cx) {
     this.task(cx, "Choose a folder…", async (cx) => {
       const host = this.host(cx), names = [...this.selected], from = this.folder.path;
-      for (const name of names) {
-        const bad = badLocalName(name, host.windows);
-        if (bad) throw new Error(`${name}: ${bad}`);
-      }
+      const checkNames = (windows) => {
+        for (const name of names) {
+          const bad = badLocalName(name, windows);
+          if (bad) throw new Error(`${name}: ${bad}`);
+        }
+      };
+      checkNames(host.windows);
       const folder = await this.pick("folder", cx);
+      // From WSL too, a Windows drive holds only names Windows can use.
+      if (folder && !host.windows && await onWindowsDisk(host, folder)) checkNames(true);
       if (folder) await this.copy("download", folder, names.map((name) => ({ name, from: joinPath(from, name, false), to: joinPath(folder, name, host.windows) })), cx);
     });
   }
@@ -255,7 +260,7 @@ export default class FileTransfer extends View {
         .when(!usable(e), (el) => el.opacity(0.45))
         .when(usable(e), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.toggle(e, cx)))
         .child(div().w(14).flex_none().text_color(t.accent).child(on ? "✓" : ""))
-        .child(svg(`mods/files/${e.kind === "d" ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
+        .child(svg(`mods/file-transfer/${e.kind === "d" ? "folder" : "file"}.svg`).size(16).flex_none().text_color(e.kind === "d" ? t.accent : t.muted))
         .child(div().flex_1().min_w(0).truncate().child(e.name))
         .child(h_flex().w(64).flex_none().justify_end().text_size(12).text_color(t.muted).child(e.kind === "f" && e.size !== null ? sizeText(e.size) : ""))
         .child(h_flex().w(116).flex_none().justify_end().text_size(12).text_color(t.muted).child(e.modified !== null ? dateText(e.modified) : ""));
