@@ -1,0 +1,169 @@
+#!/bin/sh
+# Installs herdr-files, on the computer where you use the Herdr app, with the app open:
+#
+#   curl -fsSL https://raw.githubusercontent.com/8link/herdr-files/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/8link/herdr-files/main/install.sh | sh -s -- --uninstall
+#
+# Adds the mods, a Transfer button next to Files, and the right-click items.
+# Works on copies of your layout and tab bar; the originals stay as they are.
+# From a checkout, `sh install.sh` installs the files beside it. Run again to update.
+# HERDR_FILES_REPO and HERDR_FILES_REF pick another repository, or a branch, tag or commit.
+set -eu
+
+fail() { echo "herdr-files: $*" >&2; exit 1; }
+wait_for() { i=0; while [ ! -f "$1" ]; do i=$((i+1)); [ $i -gt 50 ] && fail "Herdr did not create $1"; sleep 0.1; done; }
+
+# The app sends commands no input of ours: under `curl | sh` that is this script.
+herdr() { "$app" "$@" </dev/null; }
+
+# As JSON: a layout called 98 would be a number in `--name 98`.
+switch_to() { herdr do layout.switch "$(python3 -c 'import json,sys; print(json.dumps({"name": sys.argv[1]}))' "$1")" >/dev/null; }
+
+current_layout() {
+  status=$(herdr status 2>/dev/null) || fail "Herdr is not running. Open it, then run this again"
+  printf '%s' "$status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["layout"])' || fail "cannot read the current layout from: $app status"
+}
+
+find_files() {
+  # $0 is this file only when run from disk, not under `curl | sh`.
+  case $0 in
+    *install.sh) here=$(cd "$(dirname "$0")" && pwd); [ -f "$here/mods/file-transfer/main.js" ] && return 0 ;;
+  esac
+  command -v curl >/dev/null || fail "needs curl"
+  command -v tar >/dev/null || fail "needs tar"
+  repo=${HERDR_FILES_REPO:-8link/herdr-files} ref=${HERDR_FILES_REF:-main}
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  trap 'exit 1' HUP INT TERM
+  echo "Downloading $repo ($ref)..."
+  curl -fsSL "https://codeload.github.com/$repo/tar.gz/$ref" -o "$tmp/files.tar.gz" || fail "cannot download $repo ($ref)"
+  mkdir "$tmp/files"
+  tar -xzf "$tmp/files.tar.gz" -C "$tmp/files" --strip-components 1 || fail "the download is damaged; try again"
+  here=$tmp/files
+  [ -f "$here/mods/file-transfer/main.js" ] && [ -f "$here/install/tab-bar.json" ] || fail "the download is not complete; try again"
+}
+
+# tab_bar check|patch FILE: whether the button can be added to FILE; adds it.
+tab_bar() {
+  python3 - "$here/install/tab-bar.json" "$@" <<'PY'
+import json, os, sys, tempfile
+changes, what, path = sys.argv[1:]
+try: code = open(path, encoding="utf-8").read()
+except OSError: sys.exit(1)
+for change in json.load(open(changes, encoding="utf-8")):
+    if code.count(change["old"]) != 1: sys.exit(1)
+    code = code.replace(change["old"], change["new"])
+if what == "patch":
+    fd, new = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".herdr-files-")
+    with open(fd, "w", encoding="utf-8") as f: f.write(code)
+    os.chmod(new, 0o644)
+    os.replace(new, path)
+PY
+}
+
+install() {
+  find_files
+  layout=$(current_layout)
+  case $layout in *-herdr-files) new=$layout ;; *) new=$layout-herdr-files ;; esac
+  # Only ever change copies this script made.
+  if [ -d "$home/mods/$bar" ] && ! grep -q 'mod: "file-transfer"' "$home/mods/$bar/main.js"; then
+    fail "$home/mods/$bar exists but is not from this installer (or a run was interrupted). Rename or delete it, then run this again"
+  fi
+  if [ -f "$home/layouts/$new.json" ] && ! grep -q '"file-transfer-menu"' "$home/layouts/$new.json"; then
+    fail "$home/layouts/$new.json exists but is not from this installer (or a run was interrupted). Rename or delete it, then run this again"
+  fi
+
+  for m in file-transfer file-transfer-menu; do
+    mkdir -p "$home/mods/$m"
+    cp "$here/mods/$m"/* "$home/mods/$m/"
+    herdr check "$home/mods/$m" >/dev/null 2>&1 || fail "$m does not load; run: $app check $home/mods/$m"
+  done
+
+  # Checked before copying: a copy that cannot get the button is of no use.
+  button=1
+  if [ ! -d "$home/mods/$bar" ] && ! tab_bar check "$home/mods/sheet-tabs/main.js"; then
+    button=
+    echo "This Herdr version's tab bar is different, so there is no Transfer button. Use the right-click menu or the command palette."
+  elif [ ! -d "$home/mods/$bar" ]; then
+    herdr do mod.clone --name sheet-tabs --as "$bar" >/dev/null || fail "cannot copy Herdr's tab bar"
+    wait_for "$home/mods/$bar/main.js"
+    tab_bar patch "$home/mods/$bar/main.js" || fail "cannot add the button; delete $home/mods/$bar, then run this again"
+  fi
+  if [ ! -f "$home/layouts/$new.json" ]; then
+    herdr do layout.clone "$(python3 -c 'import json,sys; print(json.dumps({"name": sys.argv[1], "as": sys.argv[2]}))' "$layout" "$new")" >/dev/null || fail "cannot copy the layout $layout"
+    wait_for "$home/layouts/$new.json"
+  fi
+
+  python3 - "$home/layouts/$new.json" "$bar" "$button" <<'PY' || exit 1
+import json, os, sys, tempfile
+layout_file, bar, button = sys.argv[1:]
+
+def save(path, text):
+    fd, new = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".herdr-files-")
+    with open(fd, "w", encoding="utf-8") as f: f.write(text)
+    os.chmod(new, 0o644)
+    os.replace(new, path)
+
+layout = json.load(open(layout_file, encoding="utf-8"))
+found = 0
+def walk(node):
+    global found
+    if isinstance(node, dict):
+        if node.get("mod") in ("sheet-tabs", bar):
+            node["mod"] = bar if button else "sheet-tabs"; found += 1
+        for value in node.values(): walk(value)
+    elif isinstance(node, list):
+        for value in node: walk(value)
+walk(layout)
+layout["terminal_menu"] = "file-transfer-menu"
+save(layout_file, json.dumps(layout, indent=2, ensure_ascii=False) + "\n")
+if not found: print("Your layout does not use Herdr's standard tab bar, so there is no button. Use the right-click menu or the command palette.")
+PY
+  [ -z "$button" ] || herdr check "$home/mods/$bar" >/dev/null 2>&1 || fail "the tab bar copy does not load; switch back to layout $layout in Settings"
+  switch_to "$new" || fail "cannot switch to layout $new; pick it in Settings"
+  echo "Done. Layout \"$new\" is on. Click a remote terminal, then Transfer."
+}
+
+uninstall() {
+  layout=$(current_layout)
+  case $layout in *-herdr-files)
+    layout=${layout%-herdr-files}
+    switch_to "$layout" || fail "cannot switch to layout $layout; pick another in Settings, then run this again"
+    i=0
+    while [ "$(current_layout)" != "$layout" ]; do i=$((i+1)); [ $i -gt 30 ] && fail "Herdr stayed on its layout; pick another in Settings, then run this again"; sleep 0.1; done ;;
+  esac
+  for f in "$home"/layouts/*-herdr-files.json; do
+    if [ -f "$f" ] && grep -q '"file-transfer-menu"' "$f"; then rm -f -- "$f"; fi
+  done
+  # A layout of your own that uses the mods would break without them.
+  for f in "$home"/layouts/*.json; do
+    if [ -f "$f" ] && grep -Eq '"(file-transfer|file-transfer-menu|sheet-tabs-herdr-files)"' "$f"; then
+      fail "$f uses these mods, so they were kept. Change it, then run this again"
+    fi
+  done
+  if [ -f "$home/mods/$bar/main.js" ] && grep -q 'mod: "file-transfer"' "$home/mods/$bar/main.js"; then rm -rf -- "$home/mods/$bar"; fi
+  rm -rf -- "$home/mods/file-transfer" "$home/mods/file-transfer-menu"
+  echo "herdr-files is uninstalled. Layout \"$layout\" is on."
+}
+
+# All in functions, so that a download cut short runs nothing.
+main() {
+  app=${HERDR_APP:-herdr-app}
+  home=${HERDR_APP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app}
+  bar=sheet-tabs-herdr-files
+  if ! command -v "$app" >/dev/null; then
+    [ -x "$HOME/.local/bin/herdr-app" ] || case $(uname -r) in
+      *[Mm]icrosoft*) fail "the Herdr app is not installed in this WSL distribution. If you use the Windows app, run install.ps1 in PowerShell on Windows instead" ;;
+      *) fail "herdr-app is not in PATH" ;;
+    esac
+    app=$HOME/.local/bin/herdr-app
+  fi
+  command -v python3 >/dev/null || fail "needs python3"
+  [ -d "$home/mods" ] || fail "no Herdr app folder at $home. Open Herdr once, then run this again"
+  case ${1:-} in
+    "") install ;;
+    --uninstall) uninstall ;;
+    *) fail "unknown option $1 (there is only --uninstall)" ;;
+  esac
+}
+main "$@"

@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "File transfer",
+  "overlay": { "kind": "window", "width": 560, "height": 560 },
+  "palette": [
+    { "title": "Transfer files (focused terminal)", "command": "mod.open", "args": { "name": "file-transfer" }, "words": "send upload download scp copy", "group": "Files" }
+  ]
+}

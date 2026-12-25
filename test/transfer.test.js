@@ -1,0 +1,214 @@
+// Real scp through a throwaway sshd on localhost, with real `hc`.
+// "The other machine" is this one, reached over that sshd.
+// Needs Linux or macOS with sshd, ssh-keygen, scp and hc.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, execFile, execFileSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as net from "node:net";
+import * as os from "node:os";
+import { join } from "node:path";
+import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, guestPaths, transfer, cancel, abandon } from "../mods/file-transfer/transfer.js";
+
+const ON = "box";
+let root, sshd, port, machine, host, slow = false, started = [];
+
+const run = (cmd, args, options = {}) => new Promise((resolve, reject) =>
+  execFile(cmd, args, { timeout: options.timeout, cwd: options.cwd, encoding: "utf8" }, (e, stdout, stderr) =>
+    e && typeof e.code !== "number" ? reject(e) : resolve({ code: e?.code ?? 0, stdout, stderr })));
+const stages = () => fs.readdirSync("/tmp").filter((n) => n.startsWith("herdr-files."));
+let stagesBefore;
+
+before(async () => {
+  root = fs.mkdtempSync(join(os.tmpdir(), "hf-test-"));
+  stagesBefore = stages();
+  for (const k of ["host", "user"]) execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", join(root, k)]);
+  fs.copyFileSync(join(root, "user.pub"), join(root, "authorized"));
+  port = await new Promise((resolve) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+  fs.writeFileSync(join(root, "sshd_config"), `Port ${port}\nListenAddress 127.0.0.1\nHostKey ${root}/host\nAuthorizedKeysFile ${root}/authorized\nStrictModes no\nPasswordAuthentication no\nPermitRootLogin prohibit-password\nPidFile none\nSubsystem sftp internal-sftp\n`);
+  fs.writeFileSync(join(root, "ssh_config"), `Host *\n  IdentityFile ${root}/user\n  IdentitiesOnly yes\n  StrictHostKeyChecking no\n  UserKnownHostsFile ${root}/known\n`);
+  sshd = spawn(process.env.SSHD ?? "/usr/sbin/sshd", ["-D", "-e", "-f", join(root, "sshd_config")], { stdio: ["ignore", "ignore", fs.openSync(join(root, "sshd.log"), "w")] });
+  for (let i = 0; ; i++) {
+    const up = await new Promise((r) => { const c = net.connect(port, "127.0.0.1", () => { c.destroy(); r(true); }).on("error", () => r(false)); });
+    if (up) break;
+    if (i > 50) throw new Error(fs.readFileSync(join(root, "sshd.log"), "utf8"));
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  host = {
+    exec: (cmd, args, o) => run(cmd, args, o),
+    hc: async (args) => {
+      if (args[0] === "machine") return { code: 0, stderr: "", stdout: JSON.stringify({ machines: [{ name: ON, target: `${os.userInfo().username}@127.0.0.1:${port}`, via: false }, { name: "tube", target: "x", via: true }] }) };
+      const i = args.indexOf("scp");
+      if (i > 0) args = [...args.slice(0, i + 1), "-F", join(root, "ssh_config"), ...(slow ? ["-l", "4000"] : []), ...args.slice(i + 1)];
+      const r = await run("hc", args);
+      if (i > 0 && r.code === 0) started.push(JSON.parse(r.stdout).address);
+      return r;
+    },
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    windows: false,
+  };
+  machine = await findMachine(host, ON);
+});
+
+after(async () => {
+  sshd?.kill();
+  const alive = JSON.stringify(JSON.parse((await run("hc", ["ls", "--all", "--json"])).stdout));
+  for (const t of started) assert.ok(!alive.includes(`"address":"${t}"`), `terminal ${t} left behind`);
+  assert.deepEqual(stages(), stagesBefore, "staging folders left behind");
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+const folder = (name) => { const p = join(root, name); fs.mkdirSync(p, { recursive: true }); return p; };
+const NAMES = ["plain.txt", "with space.txt", "zażółć 🐑.txt", "a'b\"c.txt", "$(touch pwned)`x`;&.txt", "star*[1]?.txt", "-rf", "back\\slash", "co:lon", ".hidden"];
+
+test("addresses", () => {
+  assert.deepEqual(parseTarget("vps"), { host: "vps", port: null });
+  assert.deepEqual(parseTarget("root@1.2.3.4:2222"), { host: "root@1.2.3.4", port: "2222" });
+  assert.deepEqual(parseTarget("me@fe80::1"), { host: "me@[fe80::1]", port: null });
+  assert.deepEqual(parseTarget("me@[fe80::1]:22"), { host: "me@[fe80::1]", port: "22" });
+  assert.throws(() => parseTarget("host:abc"));
+});
+
+test("names and paths", () => {
+  assert.equal(baseName("C:\\a\\b.txt", true), "b.txt");
+  assert.equal(baseName("/a/b\\c", false), "b\\c");
+  assert.equal(joinPath("/", "a", false), "/a");
+  assert.equal(joinPath("C:\\", "a", true), "C:\\a");
+  for (const n of ["a:b", "a?", "con", "NUL.txt", "dot.", "a\\b"]) assert.ok(badLocalName(n, true), n);
+  assert.equal(badLocalName("a:b", false), null);
+  assert.equal(badLocalName("console.txt", true), null);
+  assert.equal(lastWords("big.iso  12%  3MB  1.0MB/s 00:10 ETA\r\nscp: no space left\n"), "scp: no space left");
+});
+
+test("Windows paths become the WSL distribution's", async () => {
+  const asked = [];
+  const wsl = { wsl: "Ubuntu", exec: async (cmd, args) => {
+    asked.push([cmd, ...args]);
+    return args[2].startsWith("C:") ? { code: 0, stdout: "/mnt/c/a b.txt\n", stderr: "" } : { code: 1, stdout: "", stderr: "wslpath: no" };
+  } };
+  assert.deepEqual(await guestPaths(wsl, ["C:\\a b.txt", "\\\\?\\C:\\a b.txt", "\\\\wsl.localhost\\ubuntu\\home\\me\\ż.txt", "//wsl$/Ubuntu/x", "\\\\?\\UNC\\wsl.localhost\\Ubuntu\\y", "/home/me/z"]),
+    ["/mnt/c/a b.txt", "/mnt/c/a b.txt", "/home/me/ż.txt", "/x", "/y", "/home/me/z"]);
+  assert.deepEqual(asked, Array(2).fill(["wslpath", "-a", "-u", "C:\\a b.txt"]));
+  await assert.rejects(guestPaths(wsl, ["\\\\wsl.localhost\\Debian\\x"]), /wslpath: no/);
+});
+
+test("only the first of two names that may be one file can replace it", () => {
+  const files = ["/d/Report", "/d/report", "/d/other", "/d/ας", "/d/ασ"].map((to) => ({ to }));
+  assert.deepEqual(allowReplacing(files, new Set(["/d/Report", "/d/report", "/d/ας", "/d/ασ"])).map((f) => f.replace), [true, false, false, true, false]);
+});
+
+test("a folder name keeps its trailing newline; names that aren't UTF-8 can't be picked", { skip: process.platform !== "linux" }, async () => {
+  const d = folder("ends in newline\n");
+  fs.writeFileSync(Buffer.concat([Buffer.from(d + "/bad-"), Buffer.from([0xff])]), "x");
+  const r = await listFolder(host, ON, d);
+  assert.equal(r.path, fs.realpathSync(d));
+  assert.deepEqual(r.entries.map((e) => e.kind), ["o"]);
+});
+
+test("machines without SSH are refused", async () => {
+  await assert.rejects(findMachine(host, "tube"), /--via/);
+  await assert.rejects(findMachine(host, "nope"), /not in/);
+});
+
+test("lists odd names; links to folders are folders", async () => {
+  const d = folder("list me");
+  for (const n of NAMES) fs.writeFileSync(join(d, n), n);
+  fs.mkdirSync(join(d, "sub"));
+  fs.symlinkSync("sub", join(d, "link"));
+  const r = await listFolder(host, ON, d);
+  assert.equal(r.path, fs.realpathSync(d));
+  assert.deepEqual(r.entries.filter((e) => e.kind === "f").map((e) => e.name).sort(), [...NAMES].sort());
+  assert.deepEqual(r.entries.filter((e) => e.kind === "d").map((e) => e.name).sort(), ["link", "sub"]);
+  await assert.rejects(listFolder(host, ON, join(d, "missing")));
+});
+
+for (const direction of ["send", "download"])
+  test(`${direction}: odd names and binary content arrive intact`, async () => {
+    const a = folder(`${direction} from [x] it's`), b = folder(`${direction} to $HOME *`);
+    const data = Buffer.from(Array.from({ length: 5000 }, (_, i) => (i * 7) % 256));
+    // Each file is its own connection, so three names per direction.
+    const names = direction === "send" ? NAMES.slice(1, 5) : NAMES.slice(4, 8);
+    const files = names.map((n) => { fs.writeFileSync(join(a, n), data); return { from: join(a, n), to: join(b, n), replace: false }; });
+    const results = await transfer(host, machine, direction, files, {});
+    assert.deepEqual(results, names.map(() => ({ ok: true })));
+    assert.deepEqual(fs.readdirSync(b).sort(), [...names].sort());
+    for (const n of names) assert.ok(fs.readFileSync(join(b, n)).equals(data), n);
+  });
+
+test("overwrites only when asked, and one failure does not stop the rest", async () => {
+  const a = folder("ow-a"), b = folder("ow-b");
+  for (const n of ["keep", "swap", "dir", "new"]) fs.writeFileSync(join(a, n), "new");
+  fs.writeFileSync(join(b, "keep"), "old");
+  fs.writeFileSync(join(b, "swap"), "old", { mode: 0o755 });
+  fs.mkdirSync(join(b, "dir"));
+  fs.writeFileSync(join(a, "secret"), "new", { mode: 0o644 });
+  fs.writeFileSync(join(b, "secret"), "old");
+  fs.chmodSync(join(b, "secret"), 0o4600);
+  assert.deepEqual(await whatExists(host, ON, ["keep", "dir", "new"].map((n) => join(b, n))), ["file", "folder", "none"]);
+  const r = await transfer(host, machine, "send", [["keep", false], ["swap", true], ["dir", true], ["missing", false], ["new", false], ["secret", true]]
+    .map(([n, replace]) => ({ from: join(a, n), to: join(b, n), replace })), {});
+  assert.deepEqual(r.map((x) => x.ok), [false, true, false, false, true, true]);
+  assert.match(r[0].error, /already exists/);
+  assert.match(r[2].error, /folder/);
+  assert.match(r[3].error, /No such file/i);
+  assert.equal(fs.readFileSync(join(b, "keep"), "utf8"), "old");
+  assert.equal(fs.readFileSync(join(b, "swap"), "utf8"), "new");
+  assert.equal(fs.statSync(join(b, "secret")).mode & 0o7777, 0o600, "private stays private, without setuid");
+  assert.equal(fs.statSync(join(b, "swap")).mode & 0o777, 0o755);
+  assert.deepEqual(fs.readdirSync(b).sort(), ["dir", "keep", "new", "secret", "swap"]);
+  assert.deepEqual(fs.readdirSync(join(b, "dir")), []);
+});
+
+for (const [system, perl] of [["macOS", true], ["Alpine", false]]) test(`renames the same way without GNU mv (as on ${system})`, async () => {
+  const bin = folder(`no-gnu-${system}`), a = folder(`${system}-a`), b = folder(`${system}-b`);
+  // With perl, mv must not be used at all. Without it, a plain mv is, as BusyBox has.
+  fs.writeFileSync(join(bin, "mv"), perl ? "#!/bin/sh\nexit 64\n" : `#!/bin/sh\n[ "$1" = --version ] && exit 1\nPATH=${process.env.PATH} exec mv "$@"\n`, { mode: 0o755 });
+  if (!perl) for (const tool of ["sh", "stat", "chmod", "mktemp", "rm", "rmdir", "ln", "grep"]) fs.symlinkSync(execFileSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).trim(), join(bin, tool));
+  const plain = { ...host, exec: (cmd, args, o) => run("/usr/bin/env", [`PATH=${bin}${perl ? `:${process.env.PATH}` : ""}`, cmd, ...args], o) };
+  for (const n of ["keep", "swap", "dir", "new"]) fs.writeFileSync(join(a, n), "new");
+  for (const n of ["keep", "swap"]) fs.writeFileSync(join(b, n), "old");
+  fs.mkdirSync(join(b, "dir"));
+  const r = await transfer(plain, machine, "download", [["keep", false], ["swap", true], ["dir", true], ["new", false]]
+    .map(([n, replace]) => ({ from: join(a, n), to: join(b, n), replace })), {});
+  assert.deepEqual(r.map((x) => x.ok), [false, true, false, true]);
+  assert.deepEqual(["keep", "swap", "new"].map((n) => fs.readFileSync(join(b, n), "utf8")), ["old", "new", "new"]);
+  assert.deepEqual(fs.readdirSync(b).sort(), ["dir", "keep", "new", "swap"]);
+});
+
+test("shows progress; stopping leaves nothing behind", async () => {
+  const a = folder("big-a"), b = folder("big-b");
+  fs.writeFileSync(join(a, "big"), Buffer.alloc(20e6, 1));
+  fs.writeFileSync(join(a, "next"), "x");
+  slow = true;
+  try {
+    const job = {}, seen = [];
+    let stopped;
+    const r = await transfer(host, machine, "send", ["big", "next"].map((n) => ({ from: join(a, n), to: join(b, n), replace: false })), job, (i, u) => {
+      if (u.percent !== undefined) seen.push(u.percent);
+      if (u.percent !== undefined && !job.cancelled) {
+        assert.equal(fs.readdirSync(b).length, 1, "copies into a temporary file first");
+        stopped = Date.now();
+        cancel(host, job);
+      }
+    });
+    assert.ok(seen.length, "no progress seen");
+    assert.ok(Date.now() - stopped < 5000, "stopping took too long");
+    assert.deepEqual(r.map((x) => x.ok), [false, false]);
+    assert.deepEqual(fs.readdirSync(b), []);
+  } finally { slow = false; }
+});
+
+test("a window that goes away stops an scp that was only just starting", async () => {
+  const a = folder("gone-a"), b = folder("gone-b");
+  fs.writeFileSync(join(a, "big"), Buffer.alloc(20e6, 1));
+  slow = true;
+  try {
+    const job = {};
+    const done = transfer(host, machine, "send", [{ from: join(a, "big"), to: join(b, "big"), replace: false }], job);
+    while (!job.id) await host.sleep(1);
+    assert.ok(!job.terminal, "still starting");
+    await abandon(host, job);
+    assert.deepEqual((await done).map((r) => r.ok), [false]);
+    assert.deepEqual(fs.readdirSync(b), []);
+  } finally { slow = false; }
+});
