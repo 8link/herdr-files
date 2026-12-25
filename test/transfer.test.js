@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
 import { join } from "node:path";
-import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, guestPaths, transfer, cancel, abandon } from "../mods/file-transfer/transfer.js";
+import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, guestPaths, sizeText, dateText, transfer, cancel, abandon } from "../mods/file-transfer/transfer.js";
 
 const ON = "box";
 let root, sshd, port, machine, host, slow = false, started = [];
@@ -108,6 +108,21 @@ test("a folder name keeps its trailing newline; names that aren't UTF-8 can't be
 test("machines without SSH are refused", async () => {
   await assert.rejects(findMachine(host, "tube"), /--via/);
   await assert.rejects(findMachine(host, "nope"), /not in/);
+});
+
+test("sizes and dates as text", () => {
+  assert.deepEqual([0, 999, 1000, 1536, 10 * 1024, 1023.9 * 1024, 5 * 1024 ** 3].map(sizeText), ["0 B", "999 B", "1.0 KB", "1.5 KB", "10 KB", "1.0 MB", "5.0 GB"]);
+  assert.equal(dateText(new Date(2026, 0, 2, 3, 4).getTime() / 1000), "2026-01-02 03:04");
+});
+
+test("lists sizes and dates, also beside a dangling link", async () => {
+  const d = folder("sizes");
+  for (const [n, size] of [["a", 0], ["-", 5], ["two\nlines", 1234]]) { fs.writeFileSync(join(d, n), Buffer.alloc(size)); fs.utimesSync(join(d, n), 1e9 + size, 1e9 + size); }
+  fs.symlinkSync("nowhere", join(d, "broken"));
+  fs.symlinkSync("two\nlines", join(d, "link"));
+  const { entries } = await listFolder(host, ON, d), of = (n) => { const e = entries.find((x) => x.name === n); return [e.kind, e.size, e.modified]; };
+  assert.deepEqual(["a", "-", "two\nlines", "link", "broken"].map(of), [["f", 0, 1e9], ["f", 5, 1e9 + 5], ["f", 1234, 1e9 + 1234], ["f", 1234, 1e9 + 1234], ["o", null, null]]);
+  assert.deepEqual((await listFolder(host, ON, folder("nothing here"))).entries, []);
 });
 
 test("lists odd names; links to folders are folders", async () => {

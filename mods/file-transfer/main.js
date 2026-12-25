@@ -5,7 +5,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { exec, hc, panes, terminals, focused, pickFiles, pickFolder, props, closeOverlay, theme, window, settings, home, shared, setShared, notify, checking } from "herdr";
-import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, baseName, joinPath, badLocalName, guestPaths, LIST_LIMIT } from "./transfer.js";
+import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, baseName, joinPath, badLocalName, guestPaths, sizeText, dateText, LIST_LIMIT } from "./transfer.js";
 
 const message = (e) => String(e?.message ?? e);
 const LAST_FOLDER = "file-transfer.folder";
@@ -256,7 +256,9 @@ export default class FileTransfer extends View {
         .when(usable(e), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.toggle(e, cx)))
         .child(div().w(14).flex_none().text_color(t.accent).child(on ? "✓" : ""))
         .child(svg(`mods/files/${e.kind === "d" ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
-        .child(div().flex_1().min_w(0).truncate().child(e.name));
+        .child(div().flex_1().min_w(0).truncate().child(e.name))
+        .child(h_flex().w(64).flex_none().justify_end().text_size(12).text_color(t.muted).child(e.kind === "f" && e.size !== null ? sizeText(e.size) : ""))
+        .child(h_flex().w(116).flex_none().justify_end().text_size(12).text_color(t.muted).child(e.modified !== null ? dateText(e.modified) : ""));
     };
 
     const parent = folder && folder.path !== "/" ? folder.path.replace(/\/[^/]*$/, "") || "/" : null;

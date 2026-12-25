@@ -92,18 +92,23 @@ export const LIST_LIMIT = 1000;
 const LOST = "\ufffd";
 
 /** A folder on a machine (`on` null: this computer, not Windows): its real path and
- *  entries, folders first. No path: the home folder. */
+ *  entries { kind, name, size, modified }, folders first. No path: the home folder.
+ *  `size` in bytes and `modified` in seconds since 1970 are null when unknown. */
 export async function listFolder(host, on, path) {
   const script = `cd -- "\${1:-$HOME}" || exit 1
 d=$(pwd -P && printf x) || exit 1
 printf '%s\\0' "$d"
+set --
 n=0
 for p in * .[!.]* ..?*; do
   [ -e "$p" ] || [ -L "$p" ] || continue
-  if [ -d "$p" ]; then k=d; elif [ -f "$p" ]; then k=f; else k=o; fi
+  if [ -d "$p" ]; then k=d; elif [ -f "$p" ]; then k=f; elif [ -e "$p" ]; then k=o; else k=x; fi
+  [ $k = x ] || set -- "$@" "./$p"
   printf '%s\\0%s\\0' "$k" "$p"
   n=$((n+1)); [ "$n" -gt ${LIST_LIMIT} ] && break
 done
+# One stat for all, a line each: GNU and BusyBox, else BSD (macOS).
+[ $# = 0 ] || printf 's\\0%s\\0' "$(stat -L -c '%s %Y' "$@" 2>/dev/null || stat -L -f '%z %m' "$@" 2>/dev/null)"
 exit 0`;
   const r = check(await sh(host, on, script, [path ?? ""]), "Cannot open this folder");
   // The x keeps the shell from dropping newlines that belong to the name.
@@ -112,11 +117,36 @@ exit 0`;
   const real = marked.slice(0, -2);
   if (real.includes(LOST)) throw new Error("This folder's path is not valid UTF-8, so its files cannot be named safely");
   const entries = [];
-  for (let i = 0; i + 1 < fields.length; i += 2) entries.push({ kind: fields[i + 1].includes(LOST) ? "o" : fields[i], name: fields[i + 1] });
+  let stats = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const kind = fields[i], name = fields[i + 1];
+    if (kind === "s") stats = name.split("\n").map((line) => /^(\d+) (-?\d+)$/.exec(line));
+    else entries.push({ kind: kind === "x" || name.includes(LOST) ? "o" : kind, name, size: null, modified: null, dangling: kind === "x" });
+  }
+  // Lines have no names, so if a file went away meanwhile, none can be trusted.
+  const known = entries.filter((e) => !e.dangling);
+  if (stats.length === known.length && stats.every(Boolean))
+    known.forEach((e, i) => { e.size = Number(stats[i][1]); e.modified = Number(stats[i][2]); });
+  for (const e of entries) delete e.dangling;
   const limited = entries.length > LIST_LIMIT;
   if (limited) entries.length = LIST_LIMIT;
   entries.sort((a, b) => (b.kind === "d") - (a.kind === "d") || a.name.localeCompare(b.name));
   return { path: real, entries, limited };
+}
+
+/** 1536 -> "1.5 KB" */
+export function sizeText(bytes) {
+  const units = ["B", "KB", "MB", "GB", "TB", "PB"];
+  let n = bytes, unit = 0;
+  // Not 1024: 1023.9 would round to "1024 KB".
+  while (n >= 999.5 && unit < units.length - 1) { n /= 1024; unit++; }
+  return `${unit && n < 9.95 ? n.toFixed(1) : Math.round(n)} ${units[unit]}`;
+}
+
+/** Seconds since 1970 -> "2026-12-24 19:08", in this computer's time zone. */
+export function dateText(seconds) {
+  const d = new Date(seconds * 1000), two = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 
 /** For each path: "none", "file" or "folder". `on` null: this computer. */

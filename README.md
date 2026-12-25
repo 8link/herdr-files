@@ -5,7 +5,7 @@ No separate SFTP program, no retyping `scp` paths: the window opens in the folde
 
 ![The transfer window over a remote terminal](docs/screenshot.png)
 
-- Browse the remote folder, pick files and download them, or send files from your computer.
+- Browse the remote folder with sizes and dates, pick files and download them, or send files from your computer.
 - Drop files on the window to send them.
 - See progress per file, and stop at any time.
 - Existing files are replaced only after you say so. A failed or stopped copy leaves nothing under the real name.
