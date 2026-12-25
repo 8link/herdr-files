@@ -138,8 +138,22 @@ exit 0`;
   for (const e of entries) delete e.dangling;
   const limited = entries.length > LIST_LIMIT;
   if (limited) entries.length = LIST_LIMIT;
-  entries.sort((a, b) => (b.kind === "d") - (a.kind === "d") || a.name.localeCompare(b.name));
-  return { path: real, entries, limited };
+  return { path: real, entries: sortEntries(entries, "name", false), limited };
+}
+
+/** The entries by "name", "modified" or "size": folders always first, what is
+ *  unknown last, and equal ones by name. */
+export function sortEntries(entries, by, descending) {
+  const names = (a, b) => a.name.localeCompare(b.name), way = descending ? -1 : 1;
+  return [...entries].sort((a, b) => {
+    const folders = (b.kind === "d") - (a.kind === "d");
+    if (folders) return folders;
+    if (by === "name") return way * names(a, b);
+    // A folder's own size says nothing about what is in it.
+    if (by === "size" && a.kind === "d") return names(a, b);
+    if (a[by] === null || b[by] === null) return (a[by] === null) - (b[by] === null) || names(a, b);
+    return way * (a[by] - b[by]) || names(a, b);
+  });
 }
 
 /** 1536 -> "1.5 KB" */

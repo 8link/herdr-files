@@ -5,10 +5,15 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { exec, hc, panes, terminals, focused, pickFiles, pickFolder, props, closeOverlay, theme, window, settings, home, shared, setShared, notify, checking } from "herdr";
-import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, baseName, joinPath, badLocalName, guestPaths, onWindowsDisk, sizeText, dateText, LIST_LIMIT } from "./transfer.js";
+import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, baseName, joinPath, badLocalName, guestPaths, onWindowsDisk, sortEntries, sizeText, dateText, LIST_LIMIT } from "./transfer.js";
 
 const message = (e) => String(e?.message ?? e);
-const LAST_FOLDER = "file-transfer.folder";
+const LAST_FOLDER = "file-transfer.folder", SORT = "file-transfer.sort";
+const SORTS = [["name", "Name"], ["modified", "Date"], ["size", "Size"]];
+const sorting = () => {
+  const saved = shared(SORT);
+  return { by: SORTS.some(([by]) => by === saved?.by) ? saved.by : "name", descending: saved?.descending === true };
+};
 const plural = (n) => `${n} file${n === 1 ? "" : "s"}`;
 
 export default class FileTransfer extends View {
@@ -266,6 +271,13 @@ export default class FileTransfer extends View {
         .child(h_flex().w(116).flex_none().justify_end().text_size(12).text_color(t.muted).child(e.modified !== null ? dateText(e.modified) : ""));
     };
 
+    const sort = sorting();
+    const sortBy = (change, cx) => { setShared(SORT, { ...sort, ...change }); cx.notify(); };
+    const small = (id, label, on, onClick) =>
+      hold(h_flex().id(id)).h(24).px(9).flex_none().items_center().rounded(6).text_size(12).cursor_pointer()
+        .text_color(on ? t.foreground : t.muted).when(on, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => onClick(cx)).child(label);
+
     const parent = folder && folder.path !== "/" ? folder.path.replace(/\/[^/]*$/, "") || "/" : null;
     const label = { waiting: "waiting", done: "done", failed: "failed" };
 
@@ -282,11 +294,20 @@ export default class FileTransfer extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(local ? `This computer: ${local.kind === "files" ? "choose files to send" : "choose where to save"}` : this.on ? `Files on ${this.on}` : "File transfer"))
         .child(button("ft-close", "Close", true, false, (cx) => this.leave(cx))))
       .child(h_flex().flex_none().items_center().gap(8)
-        .child(button("ft-up", "Up", (idle || Boolean(local)) && parent !== null, false, (cx) => go(parent, cx)))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(folder?.path ?? ""))
         .child(button("ft-refresh", "Refresh", idle || Boolean(local), false, (cx) => go(folder.path, cx))))
+      .child(h_flex().flex_none().items_center().gap(4)
+        .child(div().pr(4).text_size(12).text_color(t.dim).child("Sort by"))
+        .children(SORTS.map(([by, label]) => small(`ft-sort-${by}`, label, sort.by === by, (cx) => sortBy({ by }, cx))))
+        .child(div().flex_1())
+        .child(small("ft-order", sort.descending ? "↓ Descending" : "↑ Ascending", false, (cx) => sortBy({ descending: !sort.descending }, cx))))
       .child(hold(v_flex().id("ft-list")).flex_1().min_h(0).p(6).rounded(9).border_1().border_color(t.border).bg(t.background).overflow_y_scrollbar()
-        .children((folder?.entries ?? []).map(entry))
+        .when(parent !== null, (el) => el.child(h_flex().id("ft-parent").h(28).flex_none().px(8).gap(8).items_center().rounded(7)
+          .accessibility_label("Parent folder").cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => go(parent, cx))
+          .child(div().w(14).flex_none())
+          .child(svg("mods/file-transfer/folder.svg").size(16).flex_none().text_color(t.accent))
+          .child(div().flex_1().child(".."))))
+        .children(sortEntries(folder?.entries ?? [], sort.by, sort.descending).map(entry))
         .when(Boolean(folder) && !folder.entries.length, (el) => el.child(div().p(8).text_color(t.dim).child("Empty folder")))
         .when(Boolean(folder?.limited), (el) => el.child(div().p(8).text_color(t.dim).child(`Only the first ${LIST_LIMIT} entries are shown`))))
       .when(this.rows.length > 0, (el) => el.child(hold(v_flex().id("ft-rows")).flex_none().max_h(130).gap(3).overflow_y_scrollbar()

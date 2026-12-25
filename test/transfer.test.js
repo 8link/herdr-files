@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
 import { join } from "node:path";
-import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, guestPaths, onWindowsDisk, sizeText, dateText, transfer, cancel, abandon } from "../mods/file-transfer/transfer.js";
+import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, guestPaths, onWindowsDisk, sortEntries, sizeText, dateText, transfer, cancel, abandon } from "../mods/file-transfer/transfer.js";
 
 const ON = "box";
 let root, sshd, port, machine, host, slow = false, started = [];
@@ -116,6 +116,19 @@ test("a folder name keeps its trailing newline; names that aren't UTF-8 can't be
 test("machines without SSH are refused", async () => {
   await assert.rejects(findMachine(host, "tube"), /--via/);
   await assert.rejects(findMachine(host, "nope"), /not in/);
+});
+
+test("sorts by name, date and size, folders first", () => {
+  const e = (kind, name, size, modified) => ({ kind, name, size, modified });
+  const list = [e("f", "b", 5, 30), e("d", "y", 4096, 10), e("o", "lost", null, null), e("f", "a", 5, 20), e("f", "c", 1, 40), e("d", "x", 9, 50)];
+  const by = (what, descending) => sortEntries(list, what, descending).map((x) => x.name).join(" ");
+  assert.equal(by("name", false), "x y a b c lost");
+  assert.equal(by("name", true), "y x lost c b a");
+  assert.equal(by("modified", false), "y x a b c lost");
+  assert.equal(by("modified", true), "x y c b a lost");
+  assert.equal(by("size", false), "x y c a b lost");
+  assert.equal(by("size", true), "x y a b c lost");
+  assert.equal(list[0].name, "b", "leaves the list itself alone");
 });
 
 test("sizes and dates as text", () => {
