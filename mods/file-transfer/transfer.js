@@ -41,7 +41,7 @@ export function joinPath(folder, name, windows) {
 /** Why this computer can't store a file under this name, or null. */
 export function badLocalName(name, windows) {
   if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\0")) return "invalid file name";
-  if (windows && (/[<>:"\\|?*\u0000-\u001f]/.test(name) || /[. ]$/.test(name) || /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i.test(name)))
+  if (windows && (/[<>:"\\|?*\u0000-\u001f]/.test(name) || /[. ]$/.test(name) || /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\.|$)/i.test(name)))
     return "Windows does not allow this file name";
   return null;
 }
@@ -103,7 +103,10 @@ const LOST = "\ufffd";
  *  entries { kind, name, size, modified }, folders first. No path: the home folder.
  *  `size` in bytes and `modified` in seconds since 1970 are null when unknown. */
 export async function listFolder(host, on, path) {
-  const script = `cd -- "\${1:-$HOME}" || exit 1
+  // A relative path is from the home folder. CDPATH would send cd elsewhere, and make it print.
+  const script = `p=\${1:-$HOME}
+case $p in /*) ;; *) p=$HOME/$p ;; esac
+CDPATH= cd -- "$p" || exit 1
 d=$(pwd -P && printf x) || exit 1
 printf '%s\\0' "$d"
 set --
@@ -226,7 +229,11 @@ async function finish(host, on, part, path, replace, what = "Cannot name the fin
   if (!on && host.windows)
     r = await powershell(host, `$a = ${quote(part)}; $b = ${quote(path)}; if ([IO.Directory]::Exists($b)) { exit ${IS_FOLDER} }; ` +
       (replace
-        ? "if ([IO.File]::Exists($b)) { [IO.File]::Replace($a, $b, [NullString]::Value) } else { [IO.File]::Move($a, $b) }"
+        ? "if ([IO.File]::Exists($b)) { $old = $a + '.old'; " +
+          // Windows can fail halfway, with the old file only under its backup name. If it can't be
+          // put back either, it stays there: a folder that isn't empty is not removed.
+          "try { [IO.File]::Replace($a, $b, $old) } catch { if (-not [IO.File]::Exists($b) -and [IO.File]::Exists($old)) { [IO.File]::Move($old, $b) }; throw }; " +
+          "try { [IO.File]::SetAttributes($old, [IO.FileAttributes]::Normal); [IO.File]::Delete($old) } catch {} } else { [IO.File]::Move($a, $b) }"
         : `if ([IO.File]::Exists($b)) { exit ${EXISTS} }; [IO.File]::Move($a, $b)`));
   else r = await sh(host, on, `[ -d "$2" ] && exit ${IS_FOLDER}
 gnu=; mv --version 2>/dev/null | grep -q GNU && gnu=1
@@ -275,25 +282,33 @@ export async function remove(host, on, paths, isFolder) {
   check(await sh(host, on, `${isFolder ? "rm -rf" : "rm -f"} -- "$@"`, paths, 600000), "Cannot delete");
 }
 
-// Opening a file with these would run it, install it or follow it elsewhere.
-const PROGRAMS = new Set(("exe com scr pif msi msp msix msixbundle appx appxbundle appinstaller application appref-ms lnk url cpl msc " +
-  "jar pyz pyzw chm hlp gadget scf library-ms search-ms settingcontent-ms diagcab theme themepack xll wll iso img vhd vhdx rdp " +
-  "app pkg mpkg dmg terminal workflow fileloc inetloc webloc desktop appimage flatpakref").split(" "));
-// Windows runs many of these as well, but they are text: shown in a text editor.
-const SCRIPTS = new Set(("js jse mjs cjs vbs vbe wsf wsh sct hta ps1 psm1 psd1 ps1xml bat cmd sh bash zsh fish ksh csh command tool " +
-  "py pyw pl rb php lua tcl reg inf").split(" "));
+// What a double-click only shows, whatever is in the file. A list of the dangerous types
+// instead would always miss some. HTML and SVG can hold scripts, so they are shown as text.
+const VIEWED = new Set(("pdf txt md markdown log json csv rtf epub doc docx xls xlsx ppt pptx odt ods odp " +
+  "png jpg jpeg jfif gif webp bmp tif tiff heic heif avif ico " +
+  "mp3 wav ogg oga opus flac m4a aac mp4 m4v mov mkv webm avi mpg mpeg").split(" "));
 
-/** How a file may be opened here: "app" (its own), "text" (a text editor) or null (not at all). */
-export function howToOpen(name) {
-  const dot = name.lastIndexOf("."), type = dot > 0 ? name.slice(dot + 1).trim().toLowerCase() : "";
-  return PROGRAMS.has(type) ? null : !type || SCRIPTS.has(type) ? "text" : "app";
+/** Whether a file may be opened by its own type. Others may only be shown as text. */
+export function opensAsIs(name) {
+  return VIEWED.has(/[^/]\.([^.]+)$/.exec(name)?.[1].toLowerCase());
 }
 
-/** The name for a temporary copy: as it is, or the nearest one Windows allows. */
+/** The name for a temporary copy: one this computer allows, and that opens as text if need be. */
 export function previewName(name, windows) {
-  if (!windows) return name;
-  const plain = name.replace(/[<>:"\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/, "_");
-  return badLocalName(plain, true) ? `_${plain}` : plain;
+  let plain = name;
+  if (windows) {
+    plain = name.replace(/[<>:"\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/, "_");
+    if (badLocalName(plain, true)) plain = `_${plain}`;
+  }
+  return opensAsIs(name) && opensAsIs(plain) ? plain : `${plain}.txt`;
+}
+
+/** Whether a file on a machine looks like text: no zero bytes at its start. */
+export async function looksLikeText(host, on, path) {
+  const r = check(await sh(host, on, `: < "$1" || exit 1
+a=$(head -c 8192 < "$1" | wc -c) && b=$(head -c 8192 < "$1" | LC_ALL=C tr -d '\\000' | wc -c) || exit 1
+[ "$a" -eq "$b" ] && echo text || echo binary`, [path]), "Cannot read this file");
+  return r.stdout.trim() === "text";
 }
 
 // Windows' PowerShell as programs in WSL can start it, or null outside WSL.
@@ -308,9 +323,12 @@ async function windowsFromWsl(host) {
   return null;
 }
 
+const MARK = ".herdr-files-preview";
+
 /**
  * A new private folder for one previewed file. The app that opens the file may need it
- * for long, so it is not deleted afterwards: this deletes those older than a day.
+ * for long, so it is not deleted afterwards: this deletes those older than a day,
+ * known by the empty file MARK in them, so that nobody else's folder is taken for one.
  * Resolves with { folder, windows, outside }: `windows` is the folder as Windows names it,
  * if Windows is to open the file, and `outside` the host to do that with. From WSL the
  * file goes to a Windows disk, as Windows' apps distrust files in the distribution.
@@ -318,8 +336,8 @@ async function windowsFromWsl(host) {
 export async function previewFolder(host) {
   const outside = host.windows ? host : await windowsFromWsl(host);
   if (outside) {
-    const r = check(await powershell(outside, `$t = [IO.Path]::GetTempPath(); Get-ChildItem -LiteralPath $t -Directory -Filter 'herdr-preview-*' -ErrorAction SilentlyContinue | Where-Object { $_.CreationTime -lt (Get-Date).AddDays(-1) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; ` +
-      `$d = [IO.Path]::Combine($t, 'herdr-preview-' + [guid]::NewGuid().ToString('N')); [void][IO.Directory]::CreateDirectory($d); $d`), "Cannot make a temporary folder");
+    const r = check(await powershell(outside, `$t = [IO.Path]::GetTempPath(); Get-ChildItem -LiteralPath $t -Directory -Filter 'herdr-preview-*' -ErrorAction SilentlyContinue | Where-Object { $_.CreationTime -lt (Get-Date).AddDays(-1) -and [IO.File]::Exists([IO.Path]::Combine($_.FullName, '${MARK}')) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; ` +
+      `$d = [IO.Path]::Combine($t, 'herdr-preview-' + [guid]::NewGuid().ToString('N')); [void][IO.Directory]::CreateDirectory($d); [IO.File]::WriteAllText([IO.Path]::Combine($d, '${MARK}'), ''); $d`), "Cannot make a temporary folder");
     const windows = r.stdout.trim();
     if (!/[\\/]herdr-preview-[0-9a-f]{32}$/.test(windows)) throw new Error("Cannot make a temporary folder");
     if (host.windows) return { folder: windows, windows, outside };
@@ -328,8 +346,8 @@ export async function previewFolder(host) {
     return { folder: linux, windows, outside };
   }
   const r = check(await sh(host, null, `t=\${TMPDIR:-/tmp}; t=\${t%/}
-find "$t/" -maxdepth 1 -type d -name 'herdr-preview.*' -user "$(id -u)" -mtime +0 -exec rm -rf -- {} + 2>/dev/null
-mktemp -d "$t/herdr-preview.XXXXXXXX"`), "Cannot make a temporary folder");
+find "$t/" -maxdepth 1 -type d -name 'herdr-preview.*' -user "$(id -u)" -mmin +1440 -exec sh -c 'for d; do [ -f "$d/${MARK}" ] && rm -rf -- "$d"; done' sh {} + 2>/dev/null
+d=$(mktemp -d "$t/herdr-preview.XXXXXXXX") && : > "$d/${MARK}" && printf %s "$d"`), "Cannot make a temporary folder");
   const folder = r.stdout.trim();
   if (!/\/herdr-preview\.[A-Za-z0-9]+$/.test(folder)) throw new Error("Cannot make a temporary folder");
   return { folder, windows: null, outside: null };
@@ -338,24 +356,19 @@ mktemp -d "$t/herdr-preview.XXXXXXXX"`), "Cannot make a temporary folder");
 /** Opens a file in a preview folder with this computer's own app for it. It is made
  *  read-only first, as changes to this copy would go nowhere. */
 export async function openPreview(host, place, name) {
-  const how = howToOpen(name);
-  if (!how) throw new Error(`${name}: this type is not opened, as it could run a program. Download it instead`);
+  if (!opensAsIs(name)) throw new Error(`${name}: this type is not opened`);
   if (place.windows) {
     // The mark browsers leave too: Office opens the file protected, and Windows warns of programs.
     // A type without an app gets Windows' own "Open with" dialog.
     check(await powershell(place.outside, `$p = ${quote(joinPath(place.windows, name, true))}; ` +
       "try { Set-Content -LiteralPath $p -Stream 'Zone.Identifier' -Value '[ZoneTransfer]', 'ZoneId=3' } catch {}; " +
       "[IO.File]::SetAttributes($p, [IO.FileAttributes]::ReadOnly); " +
-      (how === "text" ? "Start-Process -FilePath 'notepad.exe' -ArgumentList ([char]34 + $p + [char]34)"
-        : "try { Invoke-Item -LiteralPath $p } catch { Start-Process -FilePath 'rundll32.exe' -ArgumentList ('shell32.dll,OpenAs_RunDLL ' + $p) }")), `Cannot open ${name}`);
+      "try { Invoke-Item -LiteralPath $p } catch { Start-Process -FilePath 'rundll32.exe' -ArgumentList ('shell32.dll,OpenAs_RunDLL ' + $p) }"), `Cannot open ${name}`);
     return;
   }
   // xdg-open may stay for as long as the app it started, so only an early end counts.
   const r = await sh(host, null, `chmod 400 -- "$1" 2>/dev/null
-if [ "$(uname)" = Darwin ]; then
-  [ "$2" = text ] && exec open -t "$1"
-  exec open "$1"
-fi
+[ "$(uname)" = Darwin ] && exec open "$1"
 command -v xdg-open >/dev/null || exit 127
 nohup xdg-open "$1" </dev/null >/dev/null 2>&1 &
 i=0
@@ -364,7 +377,7 @@ while [ $i -lt 20 ]; do
   sleep 0.1
   i=$((i+1))
 done
-exit 0`, [joinPath(place.folder, name, false), how]);
+exit 0`, [joinPath(place.folder, name, false)]);
   if (r.code === 127) throw new Error("xdg-open is missing: install xdg-utils to preview files");
   check(r, `No app on this computer could open ${name}`);
 }

@@ -5,7 +5,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exec, hc, panes, spaces, terminals, focused, pickFiles, pickFolder, props, closeOverlay, theme, window, settings, home, shared, setShared, notify, checking } from "herdr";
-import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, baseName, joinPath, badLocalName, guestPaths, onWindowsDisk, rename, remove, howToOpen, previewName, previewFolder, openPreview, dropPreview, sortEntries, sizeText, dateText, LIST_LIMIT } from "./transfer.js";
+import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, baseName, joinPath, badLocalName, guestPaths, onWindowsDisk, rename, remove, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, dropPreview, sortEntries, sizeText, dateText, LIST_LIMIT } from "./transfer.js";
 
 const message = (e) => String(e?.message ?? e);
 const LAST_FOLDER = "file-transfer.folder", SORT = "file-transfer.sort";
@@ -15,7 +15,7 @@ const zoom = () => Number(settings()?.zoom) || 1;
 // Any size, made to fit in Herdr's window. (`window` here is Herdr's, not the global one.)
 const fitting = (size) => {
   const view = globalThis.window.viewport_size();
-  const fit = (side) => Math.round(Math.max(LEAST[side], Math.min(Number(size?.[side]) || START_SIZE[side], view[side] / zoom() - 24)));
+  const fit = (side) => Math.round(Math.min(Math.max(LEAST[side], Number(size?.[side]) || START_SIZE[side]), view[side] / zoom() - 24));
   return { width: fit("width"), height: fit("height") };
 };
 const MENU_WIDTH = 190, MENU_ROW = 30;
@@ -231,14 +231,14 @@ export default class FileTransfer extends View {
   preview(entry, cx) {
     this.task(cx, "Preparing the preview…", async (cx) => {
       const host = this.host(cx);
-      const refused = `${entry.name}: this type is not opened, as it could run a program. Download it instead`;
-      if (!howToOpen(entry.name)) throw new Error(refused);
+      const from = joinPath(this.folder.path, entry.name, false);
+      if (!opensAsIs(entry.name) && !await looksLikeText(host, this.on, from))
+        throw new Error(`${entry.name}: there is no safe preview for this type. Download it instead`);
       const place = await previewFolder(host);
       let opened = false;
       try {
         const name = previewName(entry.name, Boolean(place.windows));
-        if (!howToOpen(name)) throw new Error(refused);
-        const [r] = await this.run("download", [{ name: entry.name, from: joinPath(this.folder.path, entry.name, false), to: joinPath(place.folder, name, host.windows), replace: false }], cx);
+        const [r] = await this.run("download", [{ name: entry.name, from, to: joinPath(place.folder, name, host.windows), replace: false }], cx);
         if (!r.ok) return;
         this.busy = "Opening…";
         cx.notify();

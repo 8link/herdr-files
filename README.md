@@ -73,8 +73,9 @@ The file opens in your system's app for its type. The copy is read-only, and cha
 | macOS | `$TMPDIR/herdr-preview.…` |
 
 - Copies stay after you close the app. The next preview deletes those older than a day.
-- Scripts (`.sh`, `.py`, `.js`…) open in a text editor on Windows and macOS.
-- Programs, installers and shortcuts (`.exe`, `.msi`, `.lnk`…) don't open, for safety. Download them instead.
+- PDF, images, audio, video and office documents open in their usual app.
+- Any other text, such as scripts, settings and HTML, opens as plain text: the copy gets `.txt` added to its name. So nothing is run.
+- Programs, archives and other binary files have no preview. Download them instead.
 
 ## What you need
 

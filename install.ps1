@@ -25,7 +25,15 @@ function Save-Text($path, $text) {
     # A sibling file, then a rename: Herdr reloads on save and must not see half a file.
     $new = Join-Path (Split-Path $path) (".herdr-files-" + [guid]::NewGuid().ToString("N"))
     [IO.File]::WriteAllText($new, $text, $utf8)
-    try { [IO.File]::Replace($new, $path, [NullString]::Value) } catch { Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue; throw }
+    # With a backup: Windows can fail halfway, and then the old file is only there.
+    $old = "$new.old"
+    try { [IO.File]::Replace($new, $path, $old) }
+    catch {
+        if (-not (Test-Path -LiteralPath $path) -and (Test-Path -LiteralPath $old)) { [IO.File]::Move($old, $path) }
+        Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue
+        throw
+    }
+    Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
 }
 function Has-Text($path, $text) { (Test-Path -LiteralPath $path -PathType Leaf) -and (Read-Text $path).Contains($text) }
 

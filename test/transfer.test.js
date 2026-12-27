@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
 import { join } from "node:path";
-import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, guestPaths, onWindowsDisk, rename, remove, howToOpen, previewName, previewFolder, openPreview, dropPreview, sortEntries, sizeText, dateText, transfer, cancel, abandon } from "../mods/file-transfer/transfer.js";
+import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, guestPaths, onWindowsDisk, rename, remove, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, dropPreview, sortEntries, sizeText, dateText, transfer, cancel, abandon } from "../mods/file-transfer/transfer.js";
 
 const ON = "box";
 let root, sshd, port, machine, host, slow = false, started = [];
@@ -247,24 +247,43 @@ test("deletes only what it is given; of links only the link", async () => {
 });
 
 test("previews never run programs", () => {
-  for (const n of ["a.exe", "a.pdf.EXE", "x.lnk", "x.desktop", "x.jar", "x.msi"]) assert.equal(howToOpen(n), null, n);
-  for (const n of ["a.sh", "a.JS", "a.bat", "a.py", "Makefile", ".bashrc"]) assert.equal(howToOpen(n), "text", n);
-  for (const n of ["a.pdf", "a.tar.gz", "photo one.jpg", "notes.md"]) assert.equal(howToOpen(n), "app", n);
+  for (const n of ["a.exe", "a.pdf.EXE", "a.jnlp", "x.desktop", "a.sh", "a.html", "a.svg", "Makefile", ".pdf", "pdf", "a.pdf ", "a.pdf."]) {
+    assert.equal(opensAsIs(n), false, n);
+    for (const windows of [true, false]) assert.match(previewName(n, windows), /\.txt$/, n);
+  }
+  for (const n of ["a.PDF", "photo one.jpg", "notes.md"]) assert.equal(opensAsIs(n), true, n);
   assert.equal(previewName("a:b?.txt", false), "a:b?.txt");
-  for (const [from, to] of [["a:b?.txt", "a_b_.txt"], ["con.txt", "_con.txt"], ["x.exe. ", "x.exe_"], ["ż.pdf", "ż.pdf"]]) {
+  for (const [from, to] of [["a:b?.txt", "a_b_.txt"], ["con.txt", "_con.txt"], ["com¹.pdf", "_com¹.pdf"], ["x.exe. ", "x.exe_.txt"], ["ż.pdf", "ż.pdf"]]) {
     assert.equal(previewName(from, true), to);
     assert.equal(badLocalName(to, true), null);
   }
+});
+
+test("tells text from binary files", async () => {
+  const d = folder("sniff");
+  for (const [n, data, text] of [["empty", "", true], ["-ż it's", "zażółć\n", true], ["elf", "\x7fELF\0\0", false]]) {
+    fs.writeFileSync(join(d, n), data);
+    assert.equal(await looksLikeText(host, ON, join(d, n)), text, n);
+  }
+  await assert.rejects(looksLikeText(host, ON, join(d, "missing")));
+});
+
+test("a relative folder is in the home folder, whatever CDPATH says", async () => {
+  const home = folder("cd home"), other = folder("cd other");
+  for (const p of [home, other]) fs.mkdirSync(join(p, "work"));
+  const h = { ...host, exec: (cmd, args, o) => run("/usr/bin/env", [`HOME=${home}`, `CDPATH=${other}`, cmd, ...args], { ...o, cwd: other }) };
+  assert.equal((await listFolder(h, null, "work")).path, fs.realpathSync(join(home, "work")));
 });
 
 test("a preview opens a read-only copy and says when it can't", { skip: process.platform !== "linux" }, async () => {
   const bin = folder("open-bin"), tmp = folder("open tmp"), opened = join(root, "opened");
   const opener = (body) => fs.writeFileSync(join(bin, "xdg-open"), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   const h = { ...host, exec: (cmd, args, o) => run("/usr/bin/env", [`PATH=${bin}:${process.env.PATH}`, `TMPDIR=${tmp}`, cmd, ...args], o) };
-  for (const n of ["herdr-preview.old", "herdr-preview.new", "other"]) fs.mkdirSync(join(tmp, n));
-  for (const n of ["herdr-preview.old", "other"]) fs.utimesSync(join(tmp, n), 1e9, 1e9);
+  for (const n of ["herdr-preview.old", "herdr-preview.new", "herdr-preview.mine", "other"]) fs.mkdirSync(join(tmp, n));
+  for (const n of ["herdr-preview.old", "herdr-preview.new"]) fs.writeFileSync(join(tmp, n, ".herdr-files-preview"), "");
+  for (const n of ["herdr-preview.old", "herdr-preview.mine", "other"]) fs.utimesSync(join(tmp, n), 1e9, 1e9);
   const place = await previewFolder(h), name = "it's -ż.pdf";
-  assert.deepEqual(fs.readdirSync(tmp).sort(), ["herdr-preview.new", "other", place.folder.split("/").pop()].sort());
+  assert.deepEqual(fs.readdirSync(tmp).sort(), ["herdr-preview.mine", "herdr-preview.new", "other", place.folder.split("/").pop()].sort());
   fs.writeFileSync(join(place.folder, name), "x");
   // An app that stays open must not hold the window up.
   opener(`printf %s "$1" > ${opened}; exec sleep 6`);
@@ -275,7 +294,7 @@ test("a preview opens a read-only copy and says when it can't", { skip: process.
   assert.equal(fs.statSync(join(place.folder, name)).mode & 0o777, 0o400);
   opener("exit 3");
   await assert.rejects(openPreview(h, place, name), /No app/);
-  await assert.rejects(openPreview(h, place, "x.exe"), /could run a program/);
+  await assert.rejects(openPreview(h, place, "x.exe"), /not opened/);
   await dropPreview(h, place);
   assert.ok(!fs.existsSync(place.folder));
 });
@@ -293,8 +312,7 @@ test("from WSL, a preview goes to a Windows disk and Windows opens it", async ()
   assert.equal(place.folder, "/mnt/c/T/herdr-preview-x");
   await openPreview(h, place, "it's.pdf");
   assert.ok(ran.at(-1).includes(`'C:\\T\\herdr-preview-${id}\\it''s.pdf'`) && ran.at(-1).includes("Invoke-Item"));
-  await openPreview(h, place, "run.bat");
-  assert.ok(ran.at(-1).includes("notepad.exe") && !ran.at(-1).includes("Invoke-Item"));
+  await assert.rejects(openPreview(h, place, "run.bat"), /not opened/);
 });
 
 test("shows progress; stopping leaves nothing behind", async () => {
