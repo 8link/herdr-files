@@ -1,15 +1,14 @@
 # herdr-files
 
-Send files to, and download files from, the SSH machine a [Herdr](https://github.com/herdrdev/herdr-app) terminal runs on.
-No separate SFTP program, no retyping `scp` paths: the window opens in the folder your terminal is in.
+Copy files between your computer and the SSH server your [Herdr](https://github.com/herdrdev/herdr-app) terminal is on.
+The window opens in the terminal's folder.
 
-![The transfer window over a remote terminal](docs/screenshot.png)
+![The transfer window with two files selected](docs/screenshot.png)
 
-- Browse the remote folder, sorted by name, date or size, pick files and download them, or send files from your computer.
-- Drop files on the window to send them.
-- Right-click a file to preview, download, rename or delete it; right-click a folder to open, rename or delete it.
-- See progress per file, and stop at any time.
-- Existing files are replaced only after you say so. A failed or stopped copy leaves nothing under the real name.
+- Send and download files, with progress.
+- Preview a remote file in your own apps.
+- Rename and delete files and folders.
+- Sort by name, date or size.
 
 It is an add-on for the Herdr desktop app and is not made by the Herdr team.
 
@@ -29,27 +28,53 @@ curl -fsSL https://raw.githubusercontent.com/8link/herdr-files/main/install.sh |
 irm https://raw.githubusercontent.com/8link/herdr-files/main/install.ps1 | iex
 ```
 
-Run the same command again to update. Both commands download and run code: read
-[install.sh](install.sh) or [install.ps1](install.ps1) first if you prefer, or clone this repository and run the script from there.
+Run the same command again to update. To read the script first: [install.sh](install.sh), [install.ps1](install.ps1).
 
 ## Use
 
-Click a terminal on the remote machine, then do one of these:
+Click a terminal on the server, then **Transfer** in the tab bar. Or right-click the terminal and choose **Send files…** or
+**Download files…**, or pick **Transfer files** in the command palette (Ctrl+Shift+P, Cmd+Shift+P on macOS).
 
-- Click **Transfer**, next to Files in the tab bar.
-- Right-click the terminal and choose **Send files…** or **Download files…**.
-- Open the command palette (Ctrl+Shift+P, Cmd+Shift+P on macOS) and choose **Transfer files**.
+| To | Do this |
+| --- | --- |
+| Open a folder | Click it. `..` goes one folder up. |
+| Download | Click files to select them, then **Download**. |
+| Send | **Send files…**, or drop files on the window. |
+| Stop a copy | **Stop**. No half-copied file is left under the real name. |
+| Sort | **Name**, **Date** or **Size**; **Ascending** switches the order. |
+| Move the window | Drag its background. |
+| Resize the window | Drag its right or bottom edge, or the corner. |
 
-Drag the window by its background to move it, and by its right or bottom edge or the corner to resize it. It opens at that size next time.
+If a file already exists, you are asked whether to replace or skip it. The sorting and window size are remembered.
 
-In the window, click files to select them. Right-clicking a selected file offers Download and Delete for all the selected ones.
+### Right-click menu in the terminal
 
-**Preview** copies the file to a temporary folder and opens it with your computer's own app for that type. The copy is
-read-only: changes to it don't go back to the server. Scripts open in a text editor on Windows and macOS, and programs, installers and shortcuts
-(`.exe`, `.msi`, `.lnk`, `.desktop`…) are not opened at all. In WSL, Windows opens the file. Copies older than a day are
-deleted at the next preview.
+**Copy** copies the selected text and shows only when text is selected. **Paste** pastes at the cursor.
 
-**Delete** asks first, but there is no trash on the server: what is deleted is gone.
+### Right-click menu in the window
+
+![The right-click menu of a file](docs/menu.png)
+
+- **Preview** opens a copy of the file on your computer.
+- **Download** saves the file on your computer.
+- **Rename** never replaces another file.
+- **Delete** asks first. There is no trash on the server, so it can't be undone.
+
+Folders have Open, Rename and Delete. With several files selected, Download and Delete work on all of them.
+
+### Preview
+
+The file opens in your system's app for its type. The copy is read-only, and changes don't go back to the server. It is saved here:
+
+| Herdr runs on | Folder |
+| --- | --- |
+| Windows, or in WSL | `%TEMP%\herdr-preview-…`, usually in `C:\Users\YOU\AppData\Local\Temp` |
+| Linux | `/tmp/herdr-preview.…` |
+| macOS | `$TMPDIR/herdr-preview.…` |
+
+- Copies stay after you close the app. The next preview deletes those older than a day.
+- Scripts (`.sh`, `.py`, `.js`…) open in a text editor on Windows and macOS.
+- Programs, installers and shortcuts (`.exe`, `.msi`, `.lnk`…) don't open, for safety. Download them instead.
 
 ## What you need
 
@@ -106,11 +131,12 @@ curl -fsSL https://raw.githubusercontent.com/8link/herdr-files/main/install.sh |
 
 ## Good to know
 
-- Only files can be sent and downloaded. Pack folders first, for example as a `.zip` or `.tar.gz`.
+- Folders can't be sent or downloaded. Pack them first, for example as a `.zip`.
+- A folder's first 1000 entries are shown.
 - Choosing Transfer files in the palette again closes its window and stops a running copy.
 - After you confirm Replace, the file there when the copy ends is replaced, even if another program changed it
   meanwhile. On disks without hard links (exFAT), a file created in the very last moment can be replaced unasked.
-- On Linux, apps installed as snaps can't read `/tmp`, so they may fail to open a preview.
+- On Linux, apps installed as snaps may fail to open a preview, as they can't read `/tmp`.
 - Quitting the app during a copy can leave a `.herdr-part-…` folder next to the destination, and `scp` may
   run on into that folder until it is done. Delete the folder afterwards.
 - On Linux, WSL included, the window browses your computer itself instead of opening a system dialog.

@@ -5,9 +5,11 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, theme, terminals, panes } from "herdr";
+import { run, props, closeOverlay, openOverlay, theme, terminals, panes, focused } from "herdr";
 
-const TRANSFER = "transfer", LINE = "line";
+const TRANSFER = "transfer", LINE = "line", COPY = "terminal.copy", PASTE = "terminal.paste";
+
+const isFocused = ({ pane, terminal }) => { const f = focused(); return f?.pane === pane && (f.shown ?? f.terminal) === terminal; };
 
 function items() {
   const target = props()?.target ?? {};
@@ -15,8 +17,11 @@ function items() {
   const term = all.find((t) => t.address === target.terminal);
   const parent = term?.parent && all.find((t) => t.address === term.parent);
   const toProgram = term?.labels?.["herdr.right-click"] === "program";
-  const inTab = panes().some((p) => p.pane === target.pane);
+  const pane = panes().find((p) => p.pane === target.pane), inTab = Boolean(pane);
+  // Herdr copies from and pastes into the focused pane, so only where that is sure to be this terminal.
+  const reachable = inTab && (pane.terminal === target.terminal || isFocused(target));
   return [
+    ...(reachable ? [...(term?.selection ? [["Copy", COPY]] : []), ["Paste", PASTE], [null, LINE]] : []),
     // Only terminals on another machine have somewhere to transfer to.
     ...(target.terminal?.includes("/")
       ? [["Send files…", TRANSFER, { terminal: target.terminal, action: "send" }], ["Download files…", TRANSFER, { terminal: target.terminal }], [null, LINE]]
@@ -44,6 +49,13 @@ export default class TransferMenu extends View {
 
   choose(item) {
     if (!item) return;
+    if (item[1] === COPY || item[1] === PASTE) {
+      // Before closing: until then no other terminal has the keyboard, so the focused pane is what counts.
+      const { target } = props();
+      if (!isFocused(target)) run("pane.focus", { pane: target.pane });
+      run(item[1]);
+      return void closeOverlay(props().overlay);
+    }
     closeOverlay(props()?.overlay);
     if (item[1] === TRANSFER) openOverlay({ mod: "file-transfer", kind: "window", props: item[2] });
     else run(item[1], item[2]);
