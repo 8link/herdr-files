@@ -4,7 +4,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { exec, hc, panes, terminals, focused, pickFiles, pickFolder, props, closeOverlay, theme, window, settings, home, shared, setShared, notify, checking } from "herdr";
+import { exec, hc, panes, spaces, terminals, focused, pickFiles, pickFolder, props, closeOverlay, theme, window, settings, home, shared, setShared, notify, checking } from "herdr";
 import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, baseName, joinPath, badLocalName, guestPaths, onWindowsDisk, rename, remove, howToOpen, previewName, previewFolder, openPreview, dropPreview, sortEntries, sizeText, dateText, LIST_LIMIT } from "./transfer.js";
 
 const message = (e) => String(e?.message ?? e);
@@ -46,6 +46,10 @@ export default class FileTransfer extends View {
     const f = focused(), terminal = props()?.terminal ?? f?.shown ?? f?.terminal;
     const slash = terminal?.indexOf("/") ?? -1;
     this.on = slash > 0 ? terminal.slice(0, slash) : null;
+    // Home: where the terminal's space starts its terminals. Empty is the machine's home
+    // folder, which is also where relative paths start.
+    const tab = panes().find((p) => p.terminal === terminal)?.tab ?? f?.tab;
+    this.root = (spaces().find((s) => s.machine === this.on && s.tabs.some((x) => x.id === tab))?.folder ?? "").replace(/^~(?=\/|$)\/*/, "");
     const start = panes().find((p) => p.terminal === terminal)?.cwd ?? terminals().find((t) => t.address === terminal)?.cwd ?? null;
     cx.spawn(async (cx) => { await sweep(this.host(cx)).catch(() => {}); });
     cx.spawn(async (cx) => {
@@ -451,7 +455,14 @@ export default class FileTransfer extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(local ? `This computer: ${local.kind === "files" ? "choose files to send" : "choose where to save"}` : this.on ? `Files on ${this.on}` : "File transfer"))
         .child(button("ft-close", "Close", true, false, (cx) => this.leave(cx))))
       .child(h_flex().flex_none().items_center().gap(8)
-        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(folder?.path ?? ""))
+        .child(h_flex().flex_1().min_w(0).h(34).items_center().rounded(8).border_1().border_color(t.input).bg(t.background).overflow_hidden()
+          .child(hold(h_flex().id("ft-home")).h_full().px(11).gap(7).flex_none().items_center().border_r_1().border_color(t.input).bg(t.raised)
+            .tooltip(local ? "Your home folder" : `Workspace folder${this.root ? `: ${this.root}` : ""}`)
+            .when(idle || Boolean(local), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => go(local ? home() : this.root || null, cx)))
+            .when(!idle && !local, (el) => el.opacity(0.45))
+            .child(svg("mods/file-transfer/home.svg").size(15).flex_none().text_color(t.accent)).child("Home"))
+          // The end of a long path says more than its start.
+          .child(div().flex_1().min_w(0).px(11).truncate().text_ellipsis_start().text_size(14).font_medium().child(folder?.path ?? "")))
         .child(button("ft-refresh", "Refresh", idle || Boolean(local), false, (cx) => go(folder.path, cx))))
       .child(h_flex().flex_none().items_center().gap(4)
         .child(div().pr(4).text_size(12).text_color(t.dim).child("Sort by"))

@@ -37,7 +37,7 @@ Click a terminal on the server, then **Transfer** in the tab bar. Or right-click
 
 | To | Do this |
 | --- | --- |
-| Open a folder | Click it. `..` goes one folder up. |
+| Open a folder | Click it. `..` goes one folder up, **Home** to the workspace's folder. |
 | Download | Click files to select them, then **Download**. |
 | Send | **Send files…**, or drop files on the window. |
 | Stop a copy | **Stop**. No half-copied file is left under the real name. |
