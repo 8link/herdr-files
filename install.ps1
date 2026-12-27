@@ -112,6 +112,11 @@ function Install-Files($from) {
             $button = $false
             Write-Host "This Herdr version's tab bar is different, so there is no Transfer button. Use the right-click menu or the command palette."
         }
+    } else {
+        # Copies made before the window could be resized give it a fixed size.
+        $code = Read-Text $barFile
+        $now = $code.Replace('mod: "file-transfer", kind: "window", width: 560, height: 560 }', 'mod: "file-transfer", kind: "window" }')
+        if ($now -cne $code) { Save-Text $barFile $now }
     }
     if (-not (Test-Path -LiteralPath $layoutFile)) {
         $r = Herdr @("do", "layout.clone", (ConvertTo-Json -Compress @{ name = $layout; as = $new }))

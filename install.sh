@@ -88,6 +88,19 @@ install() {
     herdr do mod.clone --name sheet-tabs --as "$bar" >/dev/null || fail "cannot copy Herdr's tab bar"
     wait_for "$home/mods/$bar/main.js"
     tab_bar patch "$home/mods/$bar/main.js" || fail "cannot add the button; delete $home/mods/$bar, then run this again"
+  else
+    # Copies made before the window could be resized give it a fixed size.
+    python3 - "$home/mods/$bar/main.js" <<'PY' || fail "cannot update $home/mods/$bar/main.js"
+import os, sys, tempfile
+path = sys.argv[1]
+code = open(path, encoding="utf-8", newline="").read()
+now = code.replace('mod: "file-transfer", kind: "window", width: 560, height: 560 }', 'mod: "file-transfer", kind: "window" }')
+if now != code:
+    fd, new = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".herdr-files-")
+    with open(fd, "w", encoding="utf-8", newline="") as f: f.write(now)
+    os.chmod(new, 0o644)
+    os.replace(new, path)
+PY
   fi
   if [ ! -f "$home/layouts/$new.json" ]; then
     herdr do layout.clone "$(python3 -c 'import json,sys; print(json.dumps({"name": sys.argv[1], "as": sys.argv[2]}))' "$layout" "$new")" >/dev/null || fail "cannot copy the layout $layout"

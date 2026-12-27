@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
 import { join } from "node:path";
-import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, guestPaths, onWindowsDisk, sortEntries, sizeText, dateText, transfer, cancel, abandon } from "../mods/file-transfer/transfer.js";
+import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, guestPaths, onWindowsDisk, rename, remove, howToOpen, previewName, previewFolder, openPreview, dropPreview, sortEntries, sizeText, dateText, transfer, cancel, abandon } from "../mods/file-transfer/transfer.js";
 
 const ON = "box";
 let root, sshd, port, machine, host, slow = false, started = [];
@@ -209,6 +209,92 @@ for (const [system, perl] of [["macOS", true], ["Alpine", false]]) test(`renames
   assert.deepEqual(r.map((x) => x.ok), [false, true, false, true]);
   assert.deepEqual(["keep", "swap", "new"].map((n) => fs.readFileSync(join(b, n), "utf8")), ["old", "new", "new"]);
   assert.deepEqual(fs.readdirSync(b).sort(), ["dir", "keep", "new", "swap"]);
+});
+
+for (const perl of [false, true]) test(`renames files, folders and links, never onto another (${perl ? "perl" : "mv"})`, async () => {
+  const d = folder(`rename-${perl}`), bin = folder(`rename-bin-${perl}`);
+  if (perl) fs.writeFileSync(join(bin, "mv"), "#!/bin/sh\nexit 64\n", { mode: 0o755 });
+  const h = { ...host, exec: (cmd, args, o) => run("/usr/bin/env", [`PATH=${bin}:${process.env.PATH}`, cmd, ...args], o) };
+  for (const n of ["-a b", "keep"]) fs.writeFileSync(join(d, n), n);
+  fs.mkdirSync(join(d, "dir"));
+  fs.symlinkSync("keep", join(d, "link"));
+  await rename(h, ON, d, "-a b", "it's ż");
+  await rename(h, ON, d, "dir", "dir2");
+  await rename(h, ON, d, "link", "link2");
+  assert.equal(fs.readFileSync(join(d, "it's ż"), "utf8"), "-a b");
+  assert.equal(fs.readlinkSync(join(d, "link2")), "keep");
+  await assert.rejects(rename(h, ON, d, "it's ż", "keep"), /already exists/);
+  await assert.rejects(rename(h, ON, d, "keep", "dir2"), /already exists/);
+  await assert.rejects(rename(h, ON, d, "dir2", "keep"), /already exists/);
+  for (const bad of ["", ".", "..", "a/b"]) await assert.rejects(rename(h, ON, d, "keep", bad), /invalid/);
+  assert.deepEqual(fs.readdirSync(d).sort(), ["dir2", "it's ż", "keep", "link2"]);
+});
+
+test("deletes only what it is given; of links only the link", async () => {
+  const d = folder("delete");
+  for (const n of [...NAMES, "star.txt"]) fs.writeFileSync(join(d, n), n);
+  fs.mkdirSync(join(d, "full/deep"), { recursive: true });
+  fs.writeFileSync(join(d, "full/deep/x"), "x");
+  fs.symlinkSync("full", join(d, "link"));
+  await remove(host, ON, NAMES.map((n) => join(d, n)), false);
+  assert.deepEqual(fs.readdirSync(d).sort(), ["full", "link", "star.txt"]);
+  await remove(host, ON, [join(d, "link")], true);
+  assert.ok(fs.existsSync(join(d, "full/deep/x")));
+  await assert.rejects(remove(host, ON, [join(d, "full")], false));
+  assert.ok(fs.existsSync(join(d, "full/deep/x")), "a folder is not deleted as a file");
+  await remove(host, ON, [join(d, "full")], true);
+  assert.deepEqual(fs.readdirSync(d), ["star.txt"]);
+});
+
+test("previews never run programs", () => {
+  for (const n of ["a.exe", "a.pdf.EXE", "x.lnk", "x.desktop", "x.jar", "x.msi"]) assert.equal(howToOpen(n), null, n);
+  for (const n of ["a.sh", "a.JS", "a.bat", "a.py", "Makefile", ".bashrc"]) assert.equal(howToOpen(n), "text", n);
+  for (const n of ["a.pdf", "a.tar.gz", "photo one.jpg", "notes.md"]) assert.equal(howToOpen(n), "app", n);
+  assert.equal(previewName("a:b?.txt", false), "a:b?.txt");
+  for (const [from, to] of [["a:b?.txt", "a_b_.txt"], ["con.txt", "_con.txt"], ["x.exe. ", "x.exe_"], ["ż.pdf", "ż.pdf"]]) {
+    assert.equal(previewName(from, true), to);
+    assert.equal(badLocalName(to, true), null);
+  }
+});
+
+test("a preview opens a read-only copy and says when it can't", { skip: process.platform !== "linux" }, async () => {
+  const bin = folder("open-bin"), tmp = folder("open tmp"), opened = join(root, "opened");
+  const opener = (body) => fs.writeFileSync(join(bin, "xdg-open"), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  const h = { ...host, exec: (cmd, args, o) => run("/usr/bin/env", [`PATH=${bin}:${process.env.PATH}`, `TMPDIR=${tmp}`, cmd, ...args], o) };
+  for (const n of ["herdr-preview.old", "herdr-preview.new", "other"]) fs.mkdirSync(join(tmp, n));
+  for (const n of ["herdr-preview.old", "other"]) fs.utimesSync(join(tmp, n), 1e9, 1e9);
+  const place = await previewFolder(h), name = "it's -ż.pdf";
+  assert.deepEqual(fs.readdirSync(tmp).sort(), ["herdr-preview.new", "other", place.folder.split("/").pop()].sort());
+  fs.writeFileSync(join(place.folder, name), "x");
+  // An app that stays open must not hold the window up.
+  opener(`printf %s "$1" > ${opened}; exec sleep 6`);
+  const start = Date.now();
+  await openPreview(h, place, name);
+  assert.ok(Date.now() - start < 5000);
+  assert.equal(fs.readFileSync(opened, "utf8"), join(place.folder, name));
+  assert.equal(fs.statSync(join(place.folder, name)).mode & 0o777, 0o400);
+  opener("exit 3");
+  await assert.rejects(openPreview(h, place, name), /No app/);
+  await assert.rejects(openPreview(h, place, "x.exe"), /could run a program/);
+  await dropPreview(h, place);
+  assert.ok(!fs.existsSync(place.folder));
+});
+
+test("from WSL, a preview goes to a Windows disk and Windows opens it", async () => {
+  const ran = [], ok = (stdout = "") => ({ code: 0, stdout, stderr: "" }), id = "0".repeat(32);
+  const h = { windows: false, exec: async (cmd, args) => {
+    if (cmd === "wslpath") return ok(args[0] === "-w" ? "\\\\wsl.localhost\\U\\\n" : "/mnt/c/T/herdr-preview-x\n");
+    if (cmd === "powershell.exe") throw new Error("not in PATH");
+    assert.match(cmd, /^\/mnt\/c\/.*powershell\.exe$/);
+    ran.push(args.at(-1));
+    return ok(ran.at(-1).includes("CreateDirectory") ? `C:\\T\\herdr-preview-${id}\r\n` : "");
+  } };
+  const place = await previewFolder(h);
+  assert.equal(place.folder, "/mnt/c/T/herdr-preview-x");
+  await openPreview(h, place, "it's.pdf");
+  assert.ok(ran.at(-1).includes(`'C:\\T\\herdr-preview-${id}\\it''s.pdf'`) && ran.at(-1).includes("Invoke-Item"));
+  await openPreview(h, place, "run.bat");
+  assert.ok(ran.at(-1).includes("notepad.exe") && !ran.at(-1).includes("Invoke-Item"));
 });
 
 test("shows progress; stopping leaves nothing behind", async () => {

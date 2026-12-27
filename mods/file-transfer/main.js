@@ -3,17 +3,27 @@
 // Without a terminal it uses the focused one.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exec, hc, panes, terminals, focused, pickFiles, pickFolder, props, closeOverlay, theme, window, settings, home, shared, setShared, notify, checking } from "herdr";
-import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, baseName, joinPath, badLocalName, guestPaths, onWindowsDisk, sortEntries, sizeText, dateText, LIST_LIMIT } from "./transfer.js";
+import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, baseName, joinPath, badLocalName, guestPaths, onWindowsDisk, rename, remove, howToOpen, previewName, previewFolder, openPreview, dropPreview, sortEntries, sizeText, dateText, LIST_LIMIT } from "./transfer.js";
 
 const message = (e) => String(e?.message ?? e);
 const LAST_FOLDER = "file-transfer.folder", SORT = "file-transfer.sort";
 const SORTS = [["name", "Name"], ["modified", "Date"], ["size", "Size"]];
+const SIZE = "file-transfer.size", START_SIZE = { width: 760, height: 640 }, LEAST = { width: 460, height: 400 };
+const zoom = () => Number(settings()?.zoom) || 1;
+// Any size, made to fit in Herdr's window. (`window` here is Herdr's, not the global one.)
+const fitting = (size) => {
+  const view = globalThis.window.viewport_size();
+  const fit = (side) => Math.round(Math.max(LEAST[side], Math.min(Number(size?.[side]) || START_SIZE[side], view[side] / zoom() - 24)));
+  return { width: fit("width"), height: fit("height") };
+};
+const MENU_WIDTH = 190, MENU_ROW = 30;
 const sorting = () => {
   const saved = shared(SORT);
   return { by: SORTS.some(([by]) => by === saved?.by) ? saved.by : "name", descending: saved?.descending === true };
 };
+const shorten = (names) => `${names.slice(0, 5).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}`;
 const plural = (n) => `${n} file${n === 1 ? "" : "s"}`;
 
 export default class FileTransfer extends View {
@@ -23,7 +33,9 @@ export default class FileTransfer extends View {
     this.selected = new Set();
     this.job = null;          // the running transfer
     this.rows = [];           // its files, kept on screen afterwards
-    this.question = null;     // { names, answer } while asking about existing files
+    this.question = null;     // { text, input, options, answer } while asking something
+    this.sizing = null;       // { edge, from, start, size, centred } while an edge is dragged
+    this.menu = null;         // { entry, x, y, at } while a right-click menu shows
     this.busy = "Connecting…";
     this.error = null;
     this.local = null;        // our own picker for this computer, while it shows
@@ -146,9 +158,97 @@ export default class FileTransfer extends View {
     }), cx);
   }
 
-  download(cx) {
+  // Shows a question below the list; resolves with the chosen option's answer.
+  // With an input, Enter answers true. options: [[id, label, answer, primary?]]
+  async ask(cx, text, options, input = null) {
+    const answer = await new Promise((resolve) => {
+      this.question = { text, options, input, answer: resolve };
+      cx.notify();
+    });
+    this.question = null;
+    if (input) this.handle.focus();
+    cx.notify();
+    return answer;
+  }
+
+  async relist(cx) {
+    this.folder = await listFolder(this.host(cx), this.on, this.folder.path);
+    const files = new Set(this.folder.entries.filter((e) => e.kind === "f").map((e) => e.name));
+    for (const name of this.selected) if (!files.has(name)) this.selected.delete(name);
+  }
+
+  // The right-click menu. On a selected file it is about all the selected ones.
+  menuItems(entry) {
+    if (entry.kind === "d") return [
+      ["open", "Open", (cx) => this.toggle(entry, cx)],
+      ["rename", "Rename…", (cx) => this.rename(entry, cx)],
+      ["delete", "Delete…", (cx) => this.remove([entry.name], true, cx)],
+    ];
+    const names = this.selected.has(entry.name) ? [...this.selected] : [entry.name], many = names.length > 1;
+    return [
+      ...(many ? [] : [["preview", "Preview", (cx) => this.preview(entry, cx)]]),
+      ["download", many ? `Download ${plural(names.length)}…` : "Download…", (cx) => this.download(cx, names)],
+      ...(many ? [] : [["rename", "Rename…", (cx) => this.rename(entry, cx)]]),
+      ["delete", many ? `Delete ${plural(names.length)}…` : "Delete…", (cx) => this.remove(names, false, cx)],
+    ];
+  }
+
+  choose(item, cx) {
+    this.menu = null;
+    cx.notify();
+    item[2](cx);
+  }
+
+  rename(entry, cx) {
+    this.task(cx, "Renaming…", async (cx) => {
+      const input = InputState.new({ value: entry.name }), dot = entry.kind === "f" ? entry.name.lastIndexOf(".") : -1;
+      input.set_selected_range({ start: 0, end: dot > 0 ? dot : entry.name.length });
+      input.on("submit", () => this.question?.answer(true));
+      input.focus();
+      const yes = await this.ask(cx, `New name for ${entry.name}`, [["ft-cancel", "Cancel", false], ["ft-yes", "Rename", true, true]], input);
+      const name = input.value();
+      if (!yes || name === entry.name) return;
+      await rename(this.host(cx), this.on, this.folder.path, entry.name, name);
+      await this.relist(cx);
+    });
+  }
+
+  remove(names, isFolder, cx) {
+    this.task(cx, "Deleting…", async (cx) => {
+      const what = isFolder ? `the folder ${names[0]} and everything in it` : names.length === 1 ? names[0] : `${plural(names.length)} (${shorten(names)})`;
+      if (!await this.ask(cx, `Delete ${what} from ${this.on}? This cannot be undone.`, [["ft-cancel", "Cancel", false], ["ft-yes", "Delete", true, true]])) return;
+      try { await remove(this.host(cx), this.on, names.map((name) => joinPath(this.folder.path, name, false)), isFolder); }
+      // Some may be gone even if one could not be deleted.
+      finally { await this.relist(cx).catch(() => {}); }
+    });
+  }
+
+  // Copies the file to a temporary folder and opens it with this computer's app for it.
+  preview(entry, cx) {
+    this.task(cx, "Preparing the preview…", async (cx) => {
+      const host = this.host(cx);
+      const refused = `${entry.name}: this type is not opened, as it could run a program. Download it instead`;
+      if (!howToOpen(entry.name)) throw new Error(refused);
+      const place = await previewFolder(host);
+      let opened = false;
+      try {
+        const name = previewName(entry.name, Boolean(place.windows));
+        if (!howToOpen(name)) throw new Error(refused);
+        const [r] = await this.run("download", [{ name: entry.name, from: joinPath(this.folder.path, entry.name, false), to: joinPath(place.folder, name, host.windows), replace: false }], cx);
+        if (!r.ok) return;
+        this.busy = "Opening…";
+        cx.notify();
+        await openPreview(host, place, name);
+        opened = true;
+        this.rows = [];
+        this.note = `Opened a read-only copy of ${entry.name}`;
+      } finally { if (!opened) await dropPreview(host, place); }
+    });
+  }
+
+  download(cx, names = [...this.selected]) {
     this.task(cx, "Choose a folder…", async (cx) => {
-      const host = this.host(cx), names = [...this.selected], from = this.folder.path;
+      const host = this.host(cx), from = this.folder.path;
       const checkNames = (windows) => {
         for (const name of names) {
           const bad = badLocalName(name, windows);
@@ -172,23 +272,32 @@ export default class FileTransfer extends View {
     if (blocked) throw new Error(`${blocked.name}: a folder with this name already exists there`);
     const existing = new Set(files.filter((_f, i) => kinds[i] === "file").map((f) => f.to));
     if (existing.size) {
-      const answer = await new Promise((resolve) => {
-        this.question = { names: files.filter((f) => existing.has(f.to)).map((f) => f.name), answer: resolve };
-        cx.notify();
-      });
-      this.question = null;
-      if (answer === "cancel") return;
+      const answer = await this.ask(cx, `Already there: ${shorten(files.filter((f) => existing.has(f.to)).map((f) => f.name))}`,
+        [["ft-cancel", "Cancel", false], ["ft-skip", "Skip these", "skip"], ["ft-replace", "Replace", "replace", true]]);
+      if (!answer) return;
       if (answer === "skip") files = files.filter((f) => !existing.has(f.to));
       if (!files.length) return;
     }
-    files = allowReplacing(files, existing);
+    const results = await this.run(direction, allowReplacing(files, existing), cx);
+    const verb = direction === "send" ? "Sent" : "Downloaded";
+    const ok = results.filter((r) => r.ok).length;
+    const place = direction === "send" ? `${this.machine.name}: ${folder}` : folder;
+    if (ok) this.note = `${verb} ${ok} of ${plural(results.length)} to ${place}`;
+    notify({ title: `${verb} ${ok} of ${plural(results.length)}`, body: place, level: ok === results.length ? "success" : "warning" });
+    if (direction === "send") {
+      this.folder = await listFolder(host, this.on, this.folder.path);
+      this.selected.clear();
+    }
+  }
+
+  // Copies the files, showing them and their progress.
+  async run(direction, files, cx) {
     this.rows = files.map((f) => ({ name: f.name, state: "waiting" }));
     this.job = {};
     this.busy = null;
     cx.notify();
-    const verb = direction === "send" ? "Sent" : "Downloaded";
     try {
-      const results = await transfer(host, this.machine, direction, files, this.job, (i, change) => {
+      const results = await transfer(this.host(cx), this.machine, direction, files, this.job, (i, change) => {
         // A redraw repaints the whole window, so only when something changed.
         const row = this.rows[i];
         if (row.state === change.state && row.percent === change.percent) return;
@@ -196,14 +305,7 @@ export default class FileTransfer extends View {
         cx.notify();
       });
       results.forEach((r, i) => { if (!r.ok) Object.assign(this.rows[i], { state: "failed", error: r.error }); });
-      const ok = results.filter((r) => r.ok).length;
-      const place = direction === "send" ? `${this.machine.name}: ${folder}` : folder;
-      if (ok) this.note = `${verb} ${ok} of ${plural(results.length)} to ${place}`;
-      notify({ title: `${verb} ${ok} of ${plural(results.length)}`, body: place, level: ok === results.length ? "success" : "warning" });
-      if (direction === "send") {
-        this.folder = await listFolder(host, this.on, this.folder.path);
-        this.selected.clear();
-      }
+      return results;
     } catch (e) {
       for (const row of this.rows) if (row.state !== "done" && row.state !== "failed") Object.assign(row, { state: "failed", error: "not copied" });
       throw e;
@@ -222,10 +324,41 @@ export default class FileTransfer extends View {
   }
 
   leave(cx) {
-    if (this.question) this.question.answer("cancel");
+    if (this.menu) this.menu = null;
+    else if (this.question) this.question.answer(false);
     else if (this.local) this.local.resolve(null);
     else if (this.job) this.error = "A transfer is running. Stop it before closing.";
     else return closeOverlay(props().overlay);
+    cx.notify();
+  }
+
+  // Herdr's windows have no resizing of their own, but are as big as what is in them.
+  resize(e, cx) {
+    const s = this.sizing;
+    if (!s) return;
+    if (e.pressed_button !== "left") return this.endResize(cx);
+    const view = globalThis.window.viewport_size();
+    // Until it is moved, Herdr keeps the window centred: then both sides grow, so the
+    // edge follows the pointer only at twice the pace.
+    s.centred ??= {
+      width: Math.abs(e.bounds.x + e.bounds.width / 2 - view.width / 2) < 2,
+      height: Math.abs(e.bounds.y + e.bounds.height / 2 - view.height / 2) < 2,
+    };
+    const grown = (side, moved) => s.start[side] + moved / zoom() * (s.centred[side] ? 2 : 1);
+    const size = fitting({
+      width: s.edge === "bottom" ? s.start.width : grown("width", e.position.x - s.from.x),
+      height: s.edge === "right" ? s.start.height : grown("height", e.position.y - s.from.y),
+    });
+    if (size.width === s.size.width && size.height === s.size.height) return;
+    s.size = size;
+    cx.notify();
+  }
+
+  endResize(cx) {
+    const s = this.sizing;
+    if (!s) return;
+    this.sizing = null;
+    if (s.size !== s.start) setShared(SIZE, s.size);
     cx.notify();
   }
 
@@ -243,7 +376,12 @@ export default class FileTransfer extends View {
   }
 
   render(_cx) {
-    const t = theme();
+    const t = theme(), size = this.sizing ? this.sizing.size : fitting(shared(SIZE));
+    const grip = (edge) => div().id(`ft-size-${edge}`).absolute().on_mouse_down("left", (e, cx) => {
+      cx.stop_propagation();
+      this.sizing = { edge, from: e.position, start: size, size, centred: null };
+      cx.notify();
+    });
     const idle = !this.busy && !this.job && !this.question && Boolean(this.folder);
     // A press that reaches the window drags it, so controls stop theirs.
     const hold = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
@@ -262,8 +400,12 @@ export default class FileTransfer extends View {
       const on = selected.has(e.name);
       return h_flex().id(`entry-${e.name}`).h(28).flex_none().px(8).gap(8).items_center().rounded(7)
         .when(on, (el) => el.bg(t.selected))
+        .when(this.menu?.entry.name === e.name, (el) => el.bg(t.hover))
+        // The window's own handler, called next, knows where in it that is.
+        .when(idle && !local && usable(e), (el) => el.on_mouse_down("right", () => { this.menu = { entry: e, x: 0, y: 0, at: -1 }; }))
         .when(!usable(e), (el) => el.opacity(0.45))
-        .when(usable(e), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.toggle(e, cx)))
+        .when(usable(e) && !this.menu, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
+        .when(usable(e), (el) => el.on_click((_e, cx) => this.toggle(e, cx)))
         .child(div().w(14).flex_none().text_color(t.accent).child(on ? "✓" : ""))
         .child(svg(`mods/file-transfer/${e.kind === "d" ? "folder" : "file"}.svg`).size(16).flex_none().text_color(e.kind === "d" ? t.accent : t.muted))
         .child(div().flex_1().min_w(0).truncate().child(e.name))
@@ -279,12 +421,27 @@ export default class FileTransfer extends View {
         .on_click((_e, cx) => onClick(cx)).child(label);
 
     const parent = folder && folder.path !== "/" ? folder.path.replace(/\/[^/]*$/, "") || "/" : null;
+    const question = this.question, menu = idle ? this.menu : null, items = menu ? this.menuItems(menu.entry) : [];
     const label = { waiting: "waiting", done: "done", failed: "failed" };
 
-    return v_flex().id("file-transfer").track_focus(this.handle).size_full().min_h(0).p(16).gap(10).bg(t.popover).text_size(13).text_color(t.foreground)
+    return v_flex().id("file-transfer").track_focus(this.handle).relative().w(size.width).h(size.height).flex_none().p(16).gap(10).bg(t.popover).text_size(13).text_color(t.foreground)
+      .on_mouse_down("right", (e, cx) => {
+        if (!this.menu || !e.local_position || !e.bounds) return;
+        cx.stop_propagation();
+        this.handle.focus();
+        const height = this.menuItems(this.menu.entry).length * MENU_ROW + 12, z = zoom();
+        this.menu.x = Math.max(0, Math.min(e.local_position.x / z, e.bounds.width / z - MENU_WIDTH - 6));
+        this.menu.y = Math.max(0, Math.min(e.local_position.y / z, e.bounds.height / z - height - 6));
+        cx.notify();
+      })
       .on_key_down((e, cx) => {
-        if (e.key !== "escape") return;
-        this.leave(cx);
+        if (menu && (e.key === "down" || e.key === "up")) {
+          menu.at = e.key === "down" ? (menu.at + 1) % items.length : (Math.max(menu.at, 0) + items.length - 1) % items.length;
+          cx.notify();
+        } else if (menu && e.key === "enter") {
+          if (items[menu.at]) this.choose(items[menu.at], cx);
+        } else if (e.key === "escape") this.leave(cx);
+        else return;
         cx.stop_propagation();
       })
       .on_drop((event, cx) => {
@@ -315,22 +472,41 @@ export default class FileTransfer extends View {
           .child(div().flex_1().min_w(0).truncate().child(r.name))
           .child(div().max_w(320).truncate().text_color(r.state === "failed" ? t.ansi1 : r.state === "done" ? t.ansi2 : t.muted)
             .child(r.error ?? label[r.state] ?? (r.percent === undefined ? "copying…" : `${r.percent}%`)))))))
-      .when(Boolean(this.question), (el) => el.child(v_flex().flex_none().gap(8).p(10).rounded(9).border_1().border_color(t.blocked)
-        .child(div().child(`Already there: ${this.question.names.slice(0, 5).join(", ")}${this.question.names.length > 5 ? ` and ${this.question.names.length - 5} more` : ""}`))
+      .when(Boolean(question), (el) => el.child(v_flex().flex_none().gap(8).p(10).rounded(9).border_1().border_color(question.input ? t.border : t.blocked)
+        .child(div().child(question.text))
+        .when(Boolean(question.input), (el) => el.child(hold(div().id("ft-name")).child(Input.new(question.input).h(34).px(10).rounded(8).border_1().border_color(t.accent).bg(t.background).text_color(t.foreground))))
         .child(h_flex().gap(8).justify_end()
-          .child(button("ft-cancel", "Cancel", true, false, () => this.question?.answer("cancel")))
-          .child(button("ft-skip", "Skip these", true, false, () => this.question?.answer("skip")))
-          .child(button("ft-replace", "Replace", true, true, () => this.question?.answer("replace"))))))
+          .children(question.options.map(([id, label, answer, primary]) => button(id, label, true, Boolean(primary), () => question.answer(answer)))))))
       .when(Boolean(this.note), (el) => el.child(div().flex_none().text_color(t.ansi2).child(this.note)))
       .when(Boolean(this.error), (el) => el.child(div().flex_none().text_color(t.ansi1).child(this.error)))
       .child(h_flex().flex_none().items_center().gap(8)
-        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(local ? (local.kind === "files" ? "Click files to select them" : "Open the folder to save in") : this.busy ?? (this.job ? "Copying…" : this.folder ? "Click a file to select it, then Download" : "")))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(local ? (local.kind === "files" ? "Click files to select them" : "Open the folder to save in") : question ? "" : this.busy ?? (this.job ? "Copying…" : this.folder ? "Click a file to select it, right-click for more" : "")))
         .when(Boolean(this.job), (el) => el.child(button("ft-stop", "Stop", true, false, (cx) => this.stop(cx))))
         .when(Boolean(local), (el) => el
           .child(button("ft-back", "Cancel", true, false, () => local.resolve(null)))
           .child(button("ft-pick", local.kind === "folder" ? "Save here" : `Send ${local.chosen.size || ""}`.trim(), local.kind === "folder" || local.chosen.size > 0, true, () => this.finishLocal())))
         .when(!this.job && !local, (el) => el
           .child(button("ft-send", "Send files…", idle, false, (cx) => this.pickAndSend(cx)))
-          .child(button("ft-download", this.selected.size ? `Download ${this.selected.size}…` : "Download…", idle && this.selected.size > 0, true, (cx) => this.download(cx)))));
+          .child(button("ft-download", this.selected.size ? `Download ${this.selected.size}…` : "Download…", idle && this.selected.size > 0, true, (cx) => this.download(cx)))))
+      .on_window_mouse_move((e, cx) => {
+        if (this.sizing) return this.resize(e, cx);
+        // Herdr's own window may have changed size, which redraws nothing here.
+        const now = fitting(shared(SIZE));
+        if (now.width !== size.width || now.height !== size.height) cx.notify();
+      })
+      .when(Boolean(this.sizing), (el) => el.on_window_mouse_up("left", (_e, cx) => this.endResize(cx)))
+      .child(grip("right").top(0).right(0).w(6).h(size.height).cursor_ew_resize())
+      .child(grip("bottom").left(0).bottom(0).h(6).w(size.width).cursor_ns_resize())
+      .child(grip("corner").right(0).bottom(0).size(16).cursor_nwse_resize()
+        .child(div().absolute().right(4).bottom(4).size(7).border_r_2().border_b_2().border_color(t.dim)))
+      // Last, so on top. A press beside the menu only closes it.
+      .when(Boolean(menu), (el) => el.child(div().id("ft-menu-back").absolute().top(0).left(0).size_full()
+        .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.menu = null; cx.notify(); })
+        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.menu = null; cx.notify(); })
+        .child(hold(v_flex().id("ft-menu")).on_mouse_down("right", (_e, cx) => cx.stop_propagation())
+          .absolute().left(menu.x).top(menu.y).w(MENU_WIDTH).p(5).rounded(9).border_1().border_color(t.border).bg(t.popover).shadow_lg()
+          .children(items.map((item, i) => h_flex().id(`ft-menu-${item[0]}`).h(MENU_ROW).px(9).items_center().rounded(6).cursor_pointer()
+            .when(i === menu.at, (el) => el.bg(t.selected)).when(item[0] === "delete", (el) => el.text_color(t.ansi1))
+            .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.choose(item, cx)).child(item[1]))))));
   }
 }

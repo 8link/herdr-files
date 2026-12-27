@@ -56,7 +56,7 @@ const sh = (host, on, script, args = [], timeout = 30000) =>
 
 const quote = (s) => "'" + s.replace(/['‘’‚‛]/g, "$&$&") + "'";
 const powershell = (host, script, timeout = 30000) =>
-  host.exec("powershell", ["-NoProfile", "-NonInteractive", "-Command",
+  host.exec(host.program ?? "powershell", ["-NoProfile", "-NonInteractive", "-Command",
     "$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); " + script], { timeout });
 
 /** Windows paths as the WSL distribution that `exec` runs in sees them. */
@@ -221,7 +221,7 @@ async function privateFolder(host, on, folder) {
 // if the folder appears a moment later. So the rename names its exact target:
 // GNU `mv -T`, else perl's rename and link (macOS has perl). With neither (Alpine),
 // a plain `mv` after the checks has to do.
-async function finish(host, on, part, path, replace) {
+async function finish(host, on, part, path, replace, what = "Cannot name the finished file") {
   let r;
   if (!on && host.windows)
     r = await powershell(host, `$a = ${quote(part)}; $b = ${quote(path)}; if ([IO.Directory]::Exists($b)) { exit ${IS_FOLDER} }; ` +
@@ -251,14 +251,130 @@ if [ "$gnu" ]; then
   exit $c
 fi
 command -v perl >/dev/null || exec mv -- "$1" "$2"
-# link never replaces. Disks without hard links (exFAT) get a checked rename.
+# link never replaces. Folders, links (macOS would link what they point at) and
+# disks without hard links (exFAT) get a checked rename.
 exec perl -e 'my ($a, $b) = @ARGV;
-  if (link($a, $b)) { unlink($a); exit 0 }
+  if (!-l $a && !-d $a && link($a, $b)) { unlink($a); exit 0 }
   exit ${EXISTS} if -e $b || -l $b;
   rename($a, $b) or die "$!\n"' -- "$1" "$2"`, [part, path, replace ? "1" : "0"]);
   if (r.code === EXISTS) throw new Error("a file with this name already exists");
   if (r.code === IS_FOLDER) throw new Error("a folder with this name already exists");
-  check(r, "Cannot name the finished file");
+  check(r, what);
+}
+
+/** Gives a file or folder on a machine another name in its folder. Never replaces. */
+export async function rename(host, on, folder, from, to) {
+  const bad = badLocalName(to, false);
+  if (bad) throw new Error(`${to || "No name"}: ${bad}`);
+  await finish(host, on, joinPath(folder, from, false), joinPath(folder, to, false), false, "Cannot rename");
+}
+
+/** Deletes files, or one folder with all that is in it, on a machine. Of a link, only the link. */
+export async function remove(host, on, paths, isFolder) {
+  // Without -r, a file that has become a folder meanwhile stays.
+  check(await sh(host, on, `${isFolder ? "rm -rf" : "rm -f"} -- "$@"`, paths, 600000), "Cannot delete");
+}
+
+// Opening a file with these would run it, install it or follow it elsewhere.
+const PROGRAMS = new Set(("exe com scr pif msi msp msix msixbundle appx appxbundle appinstaller application appref-ms lnk url cpl msc " +
+  "jar pyz pyzw chm hlp gadget scf library-ms search-ms settingcontent-ms diagcab theme themepack xll wll iso img vhd vhdx rdp " +
+  "app pkg mpkg dmg terminal workflow fileloc inetloc webloc desktop appimage flatpakref").split(" "));
+// Windows runs many of these as well, but they are text: shown in a text editor.
+const SCRIPTS = new Set(("js jse mjs cjs vbs vbe wsf wsh sct hta ps1 psm1 psd1 ps1xml bat cmd sh bash zsh fish ksh csh command tool " +
+  "py pyw pl rb php lua tcl reg inf").split(" "));
+
+/** How a file may be opened here: "app" (its own), "text" (a text editor) or null (not at all). */
+export function howToOpen(name) {
+  const dot = name.lastIndexOf("."), type = dot > 0 ? name.slice(dot + 1).trim().toLowerCase() : "";
+  return PROGRAMS.has(type) ? null : !type || SCRIPTS.has(type) ? "text" : "app";
+}
+
+/** The name for a temporary copy: as it is, or the nearest one Windows allows. */
+export function previewName(name, windows) {
+  if (!windows) return name;
+  const plain = name.replace(/[<>:"\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/, "_");
+  return badLocalName(plain, true) ? `_${plain}` : plain;
+}
+
+// Windows' PowerShell as programs in WSL can start it, or null outside WSL.
+async function windowsFromWsl(host) {
+  const r = await host.exec("wslpath", ["-w", "/"], { timeout: 30000 }).catch(() => null);
+  if (!r || r.code !== 0) return null;
+  // PATH may be set to leave Windows' folders out.
+  for (const program of ["powershell.exe", "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"]) {
+    const outside = { exec: host.exec, program };
+    if ((await powershell(outside, "exit 0").catch(() => null))?.code === 0) return outside;
+  }
+  return null;
+}
+
+/**
+ * A new private folder for one previewed file. The app that opens the file may need it
+ * for long, so it is not deleted afterwards: this deletes those older than a day.
+ * Resolves with { folder, windows, outside }: `windows` is the folder as Windows names it,
+ * if Windows is to open the file, and `outside` the host to do that with. From WSL the
+ * file goes to a Windows disk, as Windows' apps distrust files in the distribution.
+ */
+export async function previewFolder(host) {
+  const outside = host.windows ? host : await windowsFromWsl(host);
+  if (outside) {
+    const r = check(await powershell(outside, `$t = [IO.Path]::GetTempPath(); Get-ChildItem -LiteralPath $t -Directory -Filter 'herdr-preview-*' -ErrorAction SilentlyContinue | Where-Object { $_.CreationTime -lt (Get-Date).AddDays(-1) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; ` +
+      `$d = [IO.Path]::Combine($t, 'herdr-preview-' + [guid]::NewGuid().ToString('N')); [void][IO.Directory]::CreateDirectory($d); $d`), "Cannot make a temporary folder");
+    const windows = r.stdout.trim();
+    if (!/[\\/]herdr-preview-[0-9a-f]{32}$/.test(windows)) throw new Error("Cannot make a temporary folder");
+    if (host.windows) return { folder: windows, windows, outside };
+    const linux = check(await host.exec("wslpath", ["-a", "-u", windows], { timeout: 30000 }), "Cannot make a temporary folder").stdout.trim();
+    if (!linux.startsWith("/")) throw new Error("Cannot make a temporary folder");
+    return { folder: linux, windows, outside };
+  }
+  const r = check(await sh(host, null, `t=\${TMPDIR:-/tmp}; t=\${t%/}
+find "$t/" -maxdepth 1 -type d -name 'herdr-preview.*' -user "$(id -u)" -mtime +0 -exec rm -rf -- {} + 2>/dev/null
+mktemp -d "$t/herdr-preview.XXXXXXXX"`), "Cannot make a temporary folder");
+  const folder = r.stdout.trim();
+  if (!/\/herdr-preview\.[A-Za-z0-9]+$/.test(folder)) throw new Error("Cannot make a temporary folder");
+  return { folder, windows: null, outside: null };
+}
+
+/** Opens a file in a preview folder with this computer's own app for it. It is made
+ *  read-only first, as changes to this copy would go nowhere. */
+export async function openPreview(host, place, name) {
+  const how = howToOpen(name);
+  if (!how) throw new Error(`${name}: this type is not opened, as it could run a program. Download it instead`);
+  if (place.windows) {
+    // The mark browsers leave too: Office opens the file protected, and Windows warns of programs.
+    // A type without an app gets Windows' own "Open with" dialog.
+    check(await powershell(place.outside, `$p = ${quote(joinPath(place.windows, name, true))}; ` +
+      "try { Set-Content -LiteralPath $p -Stream 'Zone.Identifier' -Value '[ZoneTransfer]', 'ZoneId=3' } catch {}; " +
+      "[IO.File]::SetAttributes($p, [IO.FileAttributes]::ReadOnly); " +
+      (how === "text" ? "Start-Process -FilePath 'notepad.exe' -ArgumentList ([char]34 + $p + [char]34)"
+        : "try { Invoke-Item -LiteralPath $p } catch { Start-Process -FilePath 'rundll32.exe' -ArgumentList ('shell32.dll,OpenAs_RunDLL ' + $p) }")), `Cannot open ${name}`);
+    return;
+  }
+  // xdg-open may stay for as long as the app it started, so only an early end counts.
+  const r = await sh(host, null, `chmod 400 -- "$1" 2>/dev/null
+if [ "$(uname)" = Darwin ]; then
+  [ "$2" = text ] && exec open -t "$1"
+  exec open "$1"
+fi
+command -v xdg-open >/dev/null || exit 127
+nohup xdg-open "$1" </dev/null >/dev/null 2>&1 &
+i=0
+while [ $i -lt 20 ]; do
+  kill -0 $! 2>/dev/null || { wait $!; exit $?; }
+  sleep 0.1
+  i=$((i+1))
+done
+exit 0`, [joinPath(place.folder, name, false), how]);
+  if (r.code === 127) throw new Error("xdg-open is missing: install xdg-utils to preview files");
+  check(r, `No app on this computer could open ${name}`);
+}
+
+/** Deletes a preview folder whose file was not opened after all. */
+export async function dropPreview(host, place) {
+  try {
+    if (place.windows) await powershell(place.outside, `Remove-Item -LiteralPath ${quote(place.windows)} -Recurse -Force`);
+    else await sh(host, null, 'rm -rf -- "$1"', [place.folder]);
+  } catch {}
 }
 
 // Removes a private folder and the one file it may hold.

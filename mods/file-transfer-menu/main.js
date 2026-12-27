@@ -45,7 +45,7 @@ export default class TransferMenu extends View {
   choose(item) {
     if (!item) return;
     closeOverlay(props()?.overlay);
-    if (item[1] === TRANSFER) openOverlay({ mod: "file-transfer", kind: "window", width: 560, height: 560, props: item[2] });
+    if (item[1] === TRANSFER) openOverlay({ mod: "file-transfer", kind: "window", props: item[2] });
     else run(item[1], item[2]);
   }
 
