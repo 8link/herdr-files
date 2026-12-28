@@ -94,6 +94,11 @@ export async function findMachine(host, name) {
   return { name, ...parseTarget(machine.target) };
 }
 
+// A relative path is from the home folder.
+const FROM_HOME = `p=\${1:-$HOME}
+case $p in /*) ;; *) p=$HOME/$p ;; esac
+`;
+
 export const LIST_LIMIT = 1000;
 // What the app puts in place of bytes that aren't UTF-8. Such a name no longer
 // names the file, and might name another one, so it can't be used.
@@ -103,10 +108,8 @@ const LOST = "\ufffd";
  *  entries { kind, name, size, modified }, folders first. No path: the home folder.
  *  `size` in bytes and `modified` in seconds since 1970 are null when unknown. */
 export async function listFolder(host, on, path) {
-  // A relative path is from the home folder. CDPATH would send cd elsewhere, and make it print.
-  const script = `p=\${1:-$HOME}
-case $p in /*) ;; *) p=$HOME/$p ;; esac
-CDPATH= cd -- "$p" || exit 1
+  // CDPATH would send cd elsewhere, and make it print.
+  const script = `${FROM_HOME}CDPATH= cd -- "$p" || exit 1
 d=$(pwd -P && printf x) || exit 1
 printf '%s\\0' "$d"
 set --
@@ -142,6 +145,43 @@ exit 0`;
   const limited = entries.length > LIST_LIMIT;
   if (limited) entries.length = LIST_LIMIT;
   return { path: real, entries: sortEntries(entries, "name", false), limited };
+}
+
+/** What was typed or pasted as an address -> a path for `listFolder`: from `folder`,
+ *  unless it starts with / or ~. "" is the home folder. */
+export function addressPath(typed, folder) {
+  const path = unquoted(typed);
+  if (/^~(\/|$)/.test(path)) return path.replace(/^~\/*/, "");
+  return path.startsWith("/") ? path : joinPath(folder, path, false);
+}
+
+/** Pasted paths often have quotes around them. */
+export function unquoted(typed) {
+  const path = typed.trim();
+  return /^(['"]).+\1$/s.test(path) ? path.slice(1, -1) : path;
+}
+
+/** What a path names on a machine: "folder", "file", "other" (a device, say) or "none". */
+export async function whatIs(host, on, path) {
+  const r = check(await sh(host, on, `${FROM_HOME}if [ -d "$p" ]; then echo folder; elif [ -f "$p" ]; then echo file; elif [ -e "$p" ]; then echo other; else echo none; fi`, [path]), "Cannot open this path");
+  return r.stdout.trim();
+}
+
+/** Folders and files in a folder whose names start with `start`, in any case:
+ *  [{ kind, name }]. Hidden ones only when it starts with a dot. */
+export async function suggest(host, on, folder, start) {
+  const pattern = start ? `${start.replace(/[\\*?[\]]/g, "\\$&")}*` : "[!.]*";
+  // With -L, links count as what they point at.
+  const r = check(await sh(host, on, `${FROM_HOME}find -L "\${p%/}/" -mindepth 1 -maxdepth 1 -iname "$2" \\( -type d -o -type f \\) -exec sh -c 'for p; do
+  if [ -d "$p" ]; then k=d; else k=f; fi
+  printf "%s\\0%s\\0" "$k" "\${p##*/}"
+done' sh {} + 2>/dev/null | head -c 200000
+exit 0`, [folder, pattern]), "Cannot open this folder");
+  const fields = r.stdout.split("\0"), entries = [];
+  // The last field is empty, or cut short.
+  for (let i = 0; i + 2 < fields.length; i += 2)
+    if (!fields[i + 1].includes(LOST)) entries.push({ kind: fields[i], name: fields[i + 1] });
+  return sortEntries(entries, "name", false);
 }
 
 /** The entries by "name", "modified" or "size": folders always first, what is
@@ -323,12 +363,18 @@ async function windowsFromWsl(host) {
   return null;
 }
 
-const MARK = ".herdr-files-preview";
+// All previews are in one folder in the temporary one, each in a folder of its own, as names may repeat.
+const PREVIEWS = "herdr-files-previews";
+const WINDOWS_PREVIEWS = `$t = [IO.Path]::Combine([IO.Path]::GetTempPath(), '${PREVIEWS}'); [void][IO.Directory]::CreateDirectory($t); `;
+// Others can write to /tmp too, so a folder there may be somebody else's trap.
+const UNIX_PREVIEWS = `t=\${TMPDIR:-/tmp}; t=\${t%/}/${PREVIEWS}-$(id -u)
+mkdir -m 700 -- "$t" 2>/dev/null
+{ [ -d "$t" ] && [ ! -L "$t" ] && [ -O "$t" ] && chmod 700 -- "$t"; } || { echo "$t is not a folder of yours" >&2; exit 1; }
+`;
 
 /**
  * A new private folder for one previewed file. The app that opens the file may need it
- * for long, so it is not deleted afterwards: this deletes those older than a day,
- * known by the empty file MARK in them, so that nobody else's folder is taken for one.
+ * for long, so it is not deleted afterwards: this deletes those older than a day.
  * Resolves with { folder, windows, outside }: `windows` is the folder as Windows names it,
  * if Windows is to open the file, and `outside` the host to do that with. From WSL the
  * file goes to a Windows disk, as Windows' apps distrust files in the distribution.
@@ -336,21 +382,47 @@ const MARK = ".herdr-files-preview";
 export async function previewFolder(host) {
   const outside = host.windows ? host : await windowsFromWsl(host);
   if (outside) {
-    const r = check(await powershell(outside, `$t = [IO.Path]::GetTempPath(); Get-ChildItem -LiteralPath $t -Directory -Filter 'herdr-preview-*' -ErrorAction SilentlyContinue | Where-Object { $_.CreationTime -lt (Get-Date).AddDays(-1) -and [IO.File]::Exists([IO.Path]::Combine($_.FullName, '${MARK}')) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; ` +
-      `$d = [IO.Path]::Combine($t, 'herdr-preview-' + [guid]::NewGuid().ToString('N')); [void][IO.Directory]::CreateDirectory($d); [IO.File]::WriteAllText([IO.Path]::Combine($d, '${MARK}'), ''); $d`), "Cannot make a temporary folder");
+    const r = check(await powershell(outside, WINDOWS_PREVIEWS +
+      "Get-ChildItem -LiteralPath $t -Directory -Filter 'preview-*' -ErrorAction SilentlyContinue | Where-Object { $_.CreationTime -lt (Get-Date).AddDays(-1) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; " +
+      "$d = [IO.Path]::Combine($t, 'preview-' + [guid]::NewGuid().ToString('N')); [void][IO.Directory]::CreateDirectory($d); $d"), "Cannot make a temporary folder");
     const windows = r.stdout.trim();
-    if (!/[\\/]herdr-preview-[0-9a-f]{32}$/.test(windows)) throw new Error("Cannot make a temporary folder");
+    if (!/[\\/]preview-[0-9a-f]{32}$/.test(windows)) throw new Error("Cannot make a temporary folder");
     if (host.windows) return { folder: windows, windows, outside };
     const linux = check(await host.exec("wslpath", ["-a", "-u", windows], { timeout: 30000 }), "Cannot make a temporary folder").stdout.trim();
     if (!linux.startsWith("/")) throw new Error("Cannot make a temporary folder");
     return { folder: linux, windows, outside };
   }
-  const r = check(await sh(host, null, `t=\${TMPDIR:-/tmp}; t=\${t%/}
-find "$t/" -maxdepth 1 -type d -name 'herdr-preview.*' -user "$(id -u)" -mmin +1440 -exec sh -c 'for d; do [ -f "$d/${MARK}" ] && rm -rf -- "$d"; done' sh {} + 2>/dev/null
-d=$(mktemp -d "$t/herdr-preview.XXXXXXXX") && : > "$d/${MARK}" && printf %s "$d"`), "Cannot make a temporary folder");
+  const r = check(await sh(host, null, `${UNIX_PREVIEWS}find "$t/" -maxdepth 1 -type d -name 'preview.*' -mmin +1440 -exec rm -rf -- {} + 2>/dev/null
+d=$(mktemp -d "$t/preview.XXXXXXXX") && printf %s "$d"`), "Cannot make a temporary folder");
   const folder = r.stdout.trim();
-  if (!/\/herdr-preview\.[A-Za-z0-9]+$/.test(folder)) throw new Error("Cannot make a temporary folder");
+  if (!/\/preview\.[A-Za-z0-9]+$/.test(folder)) throw new Error("Cannot make a temporary folder");
   return { folder, windows: null, outside: null };
+}
+
+/** Opens the folder all previews are in with this computer's file manager. Resolves with its path. */
+export async function openPreviews(host) {
+  const outside = host.windows ? host : await windowsFromWsl(host);
+  if (outside) return check(await powershell(outside, `${WINDOWS_PREVIEWS}Invoke-Item -LiteralPath $t; $t`), "Cannot open the previews folder").stdout.trim();
+  const folder = check(await sh(host, null, `${UNIX_PREVIEWS}printf %s "$t"`), "Cannot open the previews folder").stdout;
+  await openHere(host, folder, `No file manager could open ${folder}`);
+  return folder;
+}
+
+// Opens a path with the app Linux or macOS has for it.
+async function openHere(host, path, failure) {
+  // xdg-open may stay for as long as the app it started, so only an early end counts.
+  const r = await sh(host, null, `[ "$(uname)" = Darwin ] && exec open "$1"
+command -v xdg-open >/dev/null || exit 127
+nohup xdg-open "$1" </dev/null >/dev/null 2>&1 &
+i=0
+while [ $i -lt 20 ]; do
+  kill -0 $! 2>/dev/null || { wait $!; exit $?; }
+  sleep 0.1
+  i=$((i+1))
+done
+exit 0`, [path]);
+  if (r.code === 127) throw new Error(`${failure}: xdg-open is missing, install xdg-utils`);
+  check(r, failure);
 }
 
 /** Opens a file in a preview folder with this computer's own app for it. It is made
@@ -366,20 +438,9 @@ export async function openPreview(host, place, name) {
       "try { Invoke-Item -LiteralPath $p } catch { Start-Process -FilePath 'rundll32.exe' -ArgumentList ('shell32.dll,OpenAs_RunDLL ' + $p) }"), `Cannot open ${name}`);
     return;
   }
-  // xdg-open may stay for as long as the app it started, so only an early end counts.
-  const r = await sh(host, null, `chmod 400 -- "$1" 2>/dev/null
-[ "$(uname)" = Darwin ] && exec open "$1"
-command -v xdg-open >/dev/null || exit 127
-nohup xdg-open "$1" </dev/null >/dev/null 2>&1 &
-i=0
-while [ $i -lt 20 ]; do
-  kill -0 $! 2>/dev/null || { wait $!; exit $?; }
-  sleep 0.1
-  i=$((i+1))
-done
-exit 0`, [joinPath(place.folder, name, false)]);
-  if (r.code === 127) throw new Error("xdg-open is missing: install xdg-utils to preview files");
-  check(r, `No app on this computer could open ${name}`);
+  const path = joinPath(place.folder, name, false);
+  await sh(host, null, 'chmod 400 -- "$1"', [path]);
+  await openHere(host, path, `No app on this computer could open ${name}`);
 }
 
 /** Deletes a preview folder whose file was not opened after all. */

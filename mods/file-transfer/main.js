@@ -5,7 +5,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exec, hc, panes, spaces, terminals, focused, pickFiles, pickFolder, props, closeOverlay, theme, window, settings, home, shared, setShared, notify, checking } from "herdr";
-import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, baseName, joinPath, badLocalName, guestPaths, onWindowsDisk, rename, remove, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, dropPreview, sortEntries, sizeText, dateText, LIST_LIMIT } from "./transfer.js";
+import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, baseName, joinPath, badLocalName, guestPaths, onWindowsDisk, rename, remove, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, openPreviews, dropPreview, addressPath, unquoted, whatIs, suggest, sortEntries, sizeText, dateText, LIST_LIMIT } from "./transfer.js";
 
 const message = (e) => String(e?.message ?? e);
 const LAST_FOLDER = "file-transfer.folder", SORT = "file-transfer.sort";
@@ -18,7 +18,9 @@ const fitting = (size) => {
   const fit = (side) => Math.round(Math.min(Math.max(LEAST[side], Number(size?.[side]) || START_SIZE[side]), view[side] / zoom() - 24));
   return { width: fit("width"), height: fit("height") };
 };
-const MENU_WIDTH = 190, MENU_ROW = 30;
+const MENU_WIDTH = 190, MENU_ROW = 30, SUGGESTIONS = 8;
+// Where the address bar ends, from the top of the window.
+const ADDRESS_END = 92;
 const sorting = () => {
   const saved = shared(SORT);
   return { by: SORTS.some(([by]) => by === saved?.by) ? saved.by : "name", descending: saved?.descending === true };
@@ -36,12 +38,15 @@ export default class FileTransfer extends View {
     this.question = null;     // { text, input, options, answer } while asking something
     this.sizing = null;       // { edge, from, start, size, centred } while an edge is dragged
     this.menu = null;         // { entry, x, y, at } while a right-click menu shows
+    this.address = null;      // { input, items, more, at, last } while the address is edited
     this.busy = "Connecting…";
     this.error = null;
     this.local = null;        // our own picker for this computer, while it shows
     this.note = null;         // where the last files went
     if (checking()) return;
     this.handle.focus();
+    // Tab moves the keyboard to the next field unless something further in has its own use for it.
+    cx.bind_keys([{ keystroke: "tab", action: "file_transfer_complete", context: "FileTransferAddress" }]);
     // `shown`: another terminal shown in the focused pane for now.
     const f = focused(), terminal = props()?.terminal ?? f?.shown ?? f?.terminal;
     const slash = terminal?.indexOf("/") ?? -1;
@@ -99,9 +104,102 @@ export default class FileTransfer extends View {
   }
 
   open(path, cx) {
+    this.closeAddress();
     this.task(cx, "Opening…", async (cx) => {
       this.folder = await listFolder(this.host(cx), this.on, path);
       this.selected.clear();
+    });
+  }
+
+  editAddress(cx) {
+    const folder = this.local?.folder ?? this.folder;
+    if (this.address || !folder || (this.local ? this.local.loading : this.busy || this.job || this.question)) return;
+    const input = InputState.new({ value: folder.path });
+    this.menu = null;
+    this.address = { input, items: [], more: 0, at: -1, last: folder.path };
+    input.on("change", (_e, cx) => this.suggest(cx));
+    input.on("submit", (_e, cx) => {
+      const a = this.address;
+      if (a?.input === input) this.goTo(a.items[a.at]?.path ?? input.value(), cx);
+    });
+    // All of it, so that pasting replaces it.
+    input.set_selected_range({ start: 0, end: folder.path.length });
+    input.focus();
+    cx.notify();
+  }
+
+  closeAddress() {
+    if (!this.address) return;
+    this.address = null;
+    this.handle.focus();
+  }
+
+  // Lists what the typed address may go on with.
+  suggest(cx) {
+    const a = this.address, typed = a?.input.value();
+    if (!a || typed === a.last) return;
+    a.last = typed;
+    a.at = -1;
+    const on = this.local ? null : this.on, folder = (this.local?.folder ?? this.folder).path;
+    // While a name is being typed, a space at the end belongs to it.
+    const text = /^\s*['"]/.test(typed) ? unquoted(typed) : typed.trimStart(), cut = text.lastIndexOf("/") + 1;
+    const now = () => this.address === a && a.last === typed;
+    const show = (found, cx) => {
+      a.items = found.slice(0, SUGGESTIONS).map((e) => ({ ...e, path: text.slice(0, cut) + e.name + (e.kind === "d" ? "/" : "") }));
+      a.more = found.length - a.items.length;
+      cx.notify();
+    };
+    if (!text) return show([], cx);
+    cx.spawn(async (cx) => {
+      // Not for every key of fast typing.
+      await cx.sleep(120);
+      if (!now()) return;
+      const found = await suggest(this.host(cx), on, cut ? addressPath(text.slice(0, cut), folder) : folder, text.slice(cut)).catch(() => []);
+      if (now()) show(found, cx);
+    });
+  }
+
+  // Tab: takes a suggestion into the address, to go on from there.
+  complete(cx) {
+    const a = this.address, item = a.items[Math.max(a.at, 0)];
+    if (!item) return;
+    a.input.set_value(item.path);
+    a.input.set_selected_range({ start: item.path.length, end: item.path.length });
+    this.suggest(cx);
+  }
+
+  // Opens the folder at a typed address, or the folder of a file and a preview of the file.
+  // A wrong address stays there to be corrected.
+  goTo(typed, cx) {
+    const a = this.address, local = this.local, on = local ? null : this.on;
+    if (local ? local.loading : this.busy) return;
+    if (!typed.trim()) { this.closeAddress(); return cx.notify(); }
+    const path = addressPath(typed, (local?.folder ?? this.folder).path);
+    Object.assign(a, { items: [], more: 0, at: -1, last: a.input.value() });
+    const find = async (cx) => {
+      const host = this.host(cx), what = await whatIs(host, on, path);
+      if (what === "none") throw new Error(`${unquoted(typed)}: no such file or folder, or no access to it`);
+      if (what === "other") throw new Error(`${unquoted(typed)}: neither a file nor a folder`);
+      const cut = path.lastIndexOf("/") + 1;
+      const folder = await listFolder(host, on, what === "folder" ? path : path.slice(0, cut));
+      return { folder, file: what === "file" ? path.slice(cut) : null };
+    };
+    const closed = () => { if (this.address === a) this.closeAddress(); };
+    if (local) return this.loadLocal(cx, async (cx) => {
+      const { folder, file } = await find(cx);
+      local.folder = folder;
+      local.chosen.clear();
+      if (file && local.kind === "files") local.chosen.add(file);
+      closed();
+    });
+    this.task(cx, "Opening…", async (cx) => {
+      const { folder, file } = await find(cx);
+      this.folder = folder;
+      this.selected.clear();
+      closed();
+      if (!file) return;
+      this.selected.add(file);
+      await this.showPreview(file, cx);
     });
   }
 
@@ -117,20 +215,27 @@ export default class FileTransfer extends View {
       cx.notify();
     });
     if (picked) setShared(LAST_FOLDER, this.local.folder.path);
+    this.closeAddress();
     this.local = null;
     return picked;
   }
 
   openLocal(path, cx) {
+    this.closeAddress();
+    this.loadLocal(cx, async (cx) => {
+      this.local.folder = await listFolder(this.host(cx), null, path);
+      this.local.chosen.clear();
+    });
+  }
+
+  loadLocal(cx, work) {
     const local = this.local;
     if (!local || local.loading) return;
     local.loading = true;
     this.error = null;
     cx.spawn(async (cx) => {
-      try {
-        local.folder = await listFolder(this.host(cx), null, path);
-        local.chosen.clear();
-      } catch (e) { this.error = message(e); }
+      try { await work(cx); }
+      catch (e) { this.error = message(e); }
       local.loading = false;
       cx.notify();
     });
@@ -185,6 +290,7 @@ export default class FileTransfer extends View {
   menuItems(entry) {
     if (entry.kind === "d") return [
       ["open", "Open", (cx) => this.toggle(entry, cx)],
+      ["copy", "Copy path", (cx) => this.copyPaths([entry.name], cx)],
       ["rename", "Rename…", (cx) => this.rename(entry, cx)],
       ["delete", "Delete…", (cx) => this.remove([entry.name], true, cx)],
     ];
@@ -192,9 +298,19 @@ export default class FileTransfer extends View {
     return [
       ...(many ? [] : [["preview", "Preview", (cx) => this.preview(entry, cx)]]),
       ["download", many ? `Download ${plural(names.length)}…` : "Download…", (cx) => this.download(cx, names)],
+      ["copy", many ? `Copy ${names.length} paths` : "Copy path", (cx) => this.copyPaths(names, cx)],
       ...(many ? [] : [["rename", "Rename…", (cx) => this.rename(entry, cx)]]),
       ["delete", many ? `Delete ${plural(names.length)}…` : "Delete…", (cx) => this.remove(names, false, cx)],
     ];
+  }
+
+  // Full paths on the machine, a line each.
+  copyPaths(names, cx) {
+    const paths = names.map((name) => joinPath(this.folder.path, name, false));
+    cx.write_to_clipboard(paths.join("\n"));
+    this.error = null;
+    this.note = paths.length === 1 ? `Copied ${paths[0]}` : `Copied ${paths.length} paths`;
+    cx.notify();
   }
 
   choose(item, cx) {
@@ -227,27 +343,35 @@ export default class FileTransfer extends View {
     });
   }
 
-  // Copies the file to a temporary folder and opens it with this computer's app for it.
   preview(entry, cx) {
-    this.task(cx, "Preparing the preview…", async (cx) => {
-      const host = this.host(cx);
-      const from = joinPath(this.folder.path, entry.name, false);
-      if (!opensAsIs(entry.name) && !await looksLikeText(host, this.on, from))
-        throw new Error(`${entry.name}: there is no safe preview for this type. Download it instead`);
-      const place = await previewFolder(host);
-      let opened = false;
-      try {
-        const name = previewName(entry.name, Boolean(place.windows));
-        const [r] = await this.run("download", [{ name: entry.name, from, to: joinPath(place.folder, name, host.windows), replace: false }], cx);
-        if (!r.ok) return;
-        this.busy = "Opening…";
-        cx.notify();
-        await openPreview(host, place, name);
-        opened = true;
-        this.rows = [];
-        this.note = `Opened a read-only copy of ${entry.name}`;
-      } finally { if (!opened) await dropPreview(host, place); }
-    });
+    this.task(cx, "Preparing the preview…", (cx) => this.showPreview(entry.name, cx));
+  }
+
+  // Copies the file to a temporary folder and opens it with this computer's app for it.
+  async showPreview(file, cx) {
+    this.busy = "Preparing the preview…";
+    cx.notify();
+    const host = this.host(cx), from = joinPath(this.folder.path, file, false);
+    if (!opensAsIs(file) && !await looksLikeText(host, this.on, from))
+      throw new Error(`${file}: there is no safe preview for this type. Download it instead`);
+    const place = await previewFolder(host);
+    let opened = false;
+    try {
+      const name = previewName(file, Boolean(place.windows));
+      const [r] = await this.run("download", [{ name: file, from, to: joinPath(place.folder, name, host.windows), replace: false }], cx);
+      if (!r.ok) return;
+      this.busy = "Opening…";
+      cx.notify();
+      await openPreview(host, place, name);
+      opened = true;
+      this.rows = [];
+      this.note = `Opened a read-only copy of ${file}`;
+    } finally { if (!opened) await dropPreview(host, place); }
+  }
+
+  // Where the copies are, to look at them or delete them.
+  previews(cx) {
+    this.task(cx, "Opening the previews folder…", async (cx) => { this.note = `Opened ${await openPreviews(this.host(cx))}`; });
   }
 
   download(cx, names = [...this.selected]) {
@@ -329,6 +453,7 @@ export default class FileTransfer extends View {
 
   leave(cx) {
     if (this.menu) this.menu = null;
+    else if (this.address) this.closeAddress();
     else if (this.question) this.question.answer(false);
     else if (this.local) this.local.resolve(null);
     else if (this.job) this.error = "A transfer is running. Stop it before closing.";
@@ -425,6 +550,7 @@ export default class FileTransfer extends View {
         .on_click((_e, cx) => onClick(cx)).child(label);
 
     const parent = folder && folder.path !== "/" ? folder.path.replace(/\/[^/]*$/, "") || "/" : null;
+    const address = this.address, editable = local ? !local.loading : idle;
     const question = this.question, menu = idle ? this.menu : null, items = menu ? this.menuItems(menu.entry) : [];
     const label = { waiting: "waiting", done: "done", failed: "failed" };
 
@@ -444,30 +570,43 @@ export default class FileTransfer extends View {
           cx.notify();
         } else if (menu && e.key === "enter") {
           if (items[menu.at]) this.choose(items[menu.at], cx);
-        } else if (e.key === "escape") this.leave(cx);
+        } else if (address?.items.length && (e.key === "down" || e.key === "up")) {
+          // -1: none, only what was typed.
+          const n = address.items.length + 1;
+          address.at = (address.at + 1 + (e.key === "down" ? 1 : n - 1)) % n - 1;
+          cx.notify();
+        } else if (e.key === "l" && (e.modifiers.control || e.modifiers.platform)) this.editAddress(cx);
+        else if (e.key === "escape") this.leave(cx);
         else return;
         cx.stop_propagation();
       })
       .on_drop((event, cx) => {
-        if (idle && event.paths.length) this.task(cx, "Checking…", (cx) => this.send(event.paths, cx));
+        if (!idle || !event.paths.length) return;
+        this.closeAddress();
+        this.task(cx, "Checking…", (cx) => this.send(event.paths, cx));
       })
       .child(h_flex().flex_none().items_center().gap(8)
         .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(local ? `This computer: ${local.kind === "files" ? "choose files to send" : "choose where to save"}` : this.on ? `Files on ${this.on}` : "File transfer"))
         .child(button("ft-close", "Close", true, false, (cx) => this.leave(cx))))
       .child(h_flex().flex_none().items_center().gap(8)
-        .child(h_flex().flex_1().min_w(0).h(34).items_center().rounded(8).border_1().border_color(t.input).bg(t.background).overflow_hidden()
+        .child(h_flex().flex_1().min_w(0).h(34).items_center().rounded(8).border_1().border_color(address ? t.accent : t.input).bg(t.background).overflow_hidden()
           .child(hold(h_flex().id("ft-home")).h_full().px(11).gap(7).flex_none().items_center().border_r_1().border_color(t.input).bg(t.raised)
             .tooltip(local ? "Your home folder" : `Workspace folder${this.root ? `: ${this.root}` : ""}`)
             .when(idle || Boolean(local), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => go(local ? home() : this.root || null, cx)))
             .when(!idle && !local, (el) => el.opacity(0.45))
             .child(svg("mods/file-transfer/home.svg").size(15).flex_none().text_color(t.accent)).child("Home"))
           // The end of a long path says more than its start.
-          .child(div().flex_1().min_w(0).px(11).truncate().text_ellipsis_start().text_size(14).font_medium().child(folder?.path ?? "")))
+          .child(address
+            ? hold(div().id("ft-address-edit")).key_context("FileTransferAddress").on_action("file_transfer_complete", (_e, cx) => this.complete(cx)).flex_1().min_w(0).child(Input.new(address.input).h(32).px(11).text_size(14).text_color(t.foreground))
+            : hold(div().id("ft-address")).accessibility_label("Address").flex_1().min_w(0).px(11).truncate().text_ellipsis_start().text_size(14).font_medium()
+              .when(editable, (el) => el.cursor_text().tooltip("Click to type or paste a path").on_click((_e, cx) => this.editAddress(cx)))
+              .child(folder?.path ?? "")))
         .child(button("ft-refresh", "Refresh", idle || Boolean(local), false, (cx) => go(folder.path, cx))))
       .child(h_flex().flex_none().items_center().gap(4)
         .child(div().pr(4).text_size(12).text_color(t.dim).child("Sort by"))
         .children(SORTS.map(([by, label]) => small(`ft-sort-${by}`, label, sort.by === by, (cx) => sortBy({ by }, cx))))
         .child(div().flex_1())
+        .when(!local, (el) => el.child(small("ft-previews", "Previews folder", false, (cx) => this.previews(cx))))
         .child(small("ft-order", sort.descending ? "↓ Descending" : "↑ Ascending", false, (cx) => sortBy({ descending: !sort.descending }, cx))))
       .child(hold(v_flex().id("ft-list")).flex_1().min_h(0).p(6).rounded(9).border_1().border_color(t.border).bg(t.background).overflow_y_scrollbar()
         .when(parent !== null, (el) => el.child(h_flex().id("ft-parent").h(28).flex_none().px(8).gap(8).items_center().rounded(7)
@@ -510,6 +649,17 @@ export default class FileTransfer extends View {
       .child(grip("bottom").left(0).bottom(0).h(6).w(size.width).cursor_ns_resize())
       .child(grip("corner").right(0).bottom(0).size(16).cursor_nwse_resize()
         .child(div().absolute().right(4).bottom(4).size(7).border_r_2().border_b_2().border_color(t.dim)))
+      // A press below the address ends its editing.
+      .when(Boolean(address), (el) => el.child(div().id("ft-address-back").absolute().top(ADDRESS_END).left(0).w(size.width).h(size.height - ADDRESS_END)
+        .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.closeAddress(); cx.notify(); })
+        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.closeAddress(); cx.notify(); })
+        .when(address.items.length > 0, (el) => el.child(hold(v_flex().id("ft-suggestions")).on_mouse_down("right", (_e, cx) => cx.stop_propagation())
+          .absolute().top(4).left(16).w(size.width - 32).p(5).rounded(9).border_1().border_color(t.border).bg(t.popover).shadow_lg()
+          .children(address.items.map((item, i) => h_flex().id(`ft-suggestion-${i}`).h(28).px(8).gap(8).items_center().rounded(6).cursor_pointer()
+            .when(i === address.at, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.goTo(item.path, cx))
+            .child(svg(`mods/file-transfer/${item.kind === "d" ? "folder" : "file"}.svg`).size(16).flex_none().text_color(item.kind === "d" ? t.accent : t.muted))
+            .child(div().flex_1().min_w(0).truncate().child(item.name))))
+          .child(div().px(8).pt(4).text_size(12).text_color(t.dim).child(`${address.more ? `${address.more} more. ` : ""}Tab completes, Enter opens`))))))
       // Last, so on top. A press beside the menu only closes it.
       .when(Boolean(menu), (el) => el.child(div().id("ft-menu-back").absolute().top(0).left(0).size_full()
         .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.menu = null; cx.notify(); })

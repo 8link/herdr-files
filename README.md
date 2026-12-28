@@ -7,7 +7,8 @@ The window opens in the terminal's folder.
 
 - Send and download files, with progress.
 - Preview a remote file in your own apps.
-- Rename and delete files and folders.
+- Rename and delete files and folders, or copy their paths.
+- Type or paste a path to go straight to a folder or file.
 - Sort by name, date or size.
 
 It is an add-on for the Herdr desktop app and is not made by the Herdr team.
@@ -38,6 +39,7 @@ Click a terminal on the server, then **Transfer** in the tab bar. Or right-click
 | To | Do this |
 | --- | --- |
 | Open a folder | Click it. `..` goes one folder up, **Home** to the workspace's folder. |
+| Go to a path | Click the address (or Ctrl+L), type or paste the path, press Enter. A file opens as a preview. |
 | Download | Click files to select them, then **Download**. |
 | Send | **Send files…**, or drop files on the window. |
 | Stop a copy | **Stop**. No half-copied file is left under the real name. |
@@ -57,10 +59,16 @@ If a file already exists, you are asked whether to replace or skip it. The sorti
 
 - **Preview** opens a copy of the file on your computer.
 - **Download** saves the file on your computer.
+- **Copy path** copies the full path on the server.
 - **Rename** never replaces another file.
 - **Delete** asks first. There is no trash on the server, so it can't be undone.
 
-Folders have Open, Rename and Delete. With several files selected, Download and Delete work on all of them.
+Folders have Open, Copy path, Rename and Delete. With several files selected, Download, Copy paths and Delete work on all of them.
+
+### Address
+
+While you type, matching folders and files show below. **Tab** completes the name, the arrow keys choose another one, Enter opens it.
+A path can start with `/`, with `~` for your home folder on the server, or with neither, from the folder shown.
 
 ### Preview
 
@@ -68,10 +76,11 @@ The file opens in your system's app for its type. The copy is read-only, and cha
 
 | Herdr runs on | Folder |
 | --- | --- |
-| Windows, or in WSL | `%TEMP%\herdr-preview-…`, usually in `C:\Users\YOU\AppData\Local\Temp` |
-| Linux | `/tmp/herdr-preview.…` |
-| macOS | `$TMPDIR/herdr-preview.…` |
+| Windows, or in WSL | `%TEMP%\herdr-files-previews`, usually in `C:\Users\YOU\AppData\Local\Temp` |
+| Linux | `/tmp/herdr-files-previews-…`, with your user number |
+| macOS | `$TMPDIR/herdr-files-previews-…` |
 
+- **Previews folder** in the window opens that folder. You can delete anything in it.
 - Copies stay after you close the app. The next preview deletes those older than a day.
 - PDF, images, audio, video and office documents open in their usual app.
 - Any other text, such as scripts, settings and HTML, opens as plain text: the copy gets `.txt` added to its name. So nothing is run.

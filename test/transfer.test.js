@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
 import { join } from "node:path";
-import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, guestPaths, onWindowsDisk, rename, remove, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, dropPreview, sortEntries, sizeText, dateText, transfer, cancel, abandon } from "../mods/file-transfer/transfer.js";
+import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, guestPaths, onWindowsDisk, rename, remove, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, openPreviews, dropPreview, addressPath, whatIs, suggest, sortEntries, sizeText, dateText, transfer, cancel, abandon } from "../mods/file-transfer/transfer.js";
 
 const ON = "box";
 let root, sshd, port, machine, host, slow = false, started = [];
@@ -275,15 +275,44 @@ test("a relative folder is in the home folder, whatever CDPATH says", async () =
   assert.equal((await listFolder(h, null, "work")).path, fs.realpathSync(join(home, "work")));
 });
 
+test("addresses typed or pasted", () => {
+  for (const [typed, path] of [["/srv/a b", "/srv/a b"], [" '/srv/a b'\n", "/srv/a b"], ["src", "/work/src"], ["../x", "/work/../x"], ["~", ""], ["~/docs", "docs"], ["~x", "/work/~x"], ['"', '/work/"']])
+    assert.equal(addressPath(typed, "/work"), path, typed);
+});
+
+test("finds what an address names, and suggests names", async () => {
+  const d = folder("address"), names = async (start) => (await suggest(host, ON, d, start)).map((e) => e.kind + e.name);
+  for (const n of ["Docs", "data", ".git"]) fs.mkdirSync(join(d, n));
+  for (const n of ["dump it's.sql", "a*b", "axb", "back\\slash", ".env", "[x]", "new\nline"]) fs.writeFileSync(join(d, n), "");
+  fs.symlinkSync(join(d, "Docs"), join(d, "dlink"));
+  fs.symlinkSync("/nowhere", join(d, "dead"));
+  assert.deepEqual(await names("d"), ["ddata", "ddlink", "dDocs", "fdump it's.sql"]);
+  assert.deepEqual(await names("a*"), ["fa*b"]);
+  assert.deepEqual(await names("back\\"), ["fback\\slash"]);
+  assert.deepEqual(await names("[x"), ["f[x]"]);
+  assert.deepEqual(await names("new"), ["fnew\nline"]);
+  assert.deepEqual(await names("."), ["d.git", "f.env"]);
+  assert.equal((await names("")).length, 9);
+  assert.deepEqual(await suggest(host, ON, join(d, "missing"), ""), []);
+  for (const [n, what] of [["Docs", "folder"], ["dlink", "folder"], ["axb", "file"], ["axb/", "none"], ["dead", "none"]]) assert.equal(await whatIs(host, ON, `${d}/${n}`), what, n);
+  assert.equal(await whatIs(host, ON, "/dev/null"), "other");
+  assert.equal(await whatIs(host, ON, ""), "folder");
+});
+
 test("a preview opens a read-only copy and says when it can't", { skip: process.platform !== "linux" }, async () => {
   const bin = folder("open-bin"), tmp = folder("open tmp"), opened = join(root, "opened");
   const opener = (body) => fs.writeFileSync(join(bin, "xdg-open"), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   const h = { ...host, exec: (cmd, args, o) => run("/usr/bin/env", [`PATH=${bin}:${process.env.PATH}`, `TMPDIR=${tmp}`, cmd, ...args], o) };
-  for (const n of ["herdr-preview.old", "herdr-preview.new", "herdr-preview.mine", "other"]) fs.mkdirSync(join(tmp, n));
-  for (const n of ["herdr-preview.old", "herdr-preview.new"]) fs.writeFileSync(join(tmp, n, ".herdr-files-preview"), "");
-  for (const n of ["herdr-preview.old", "herdr-preview.mine", "other"]) fs.utimesSync(join(tmp, n), 1e9, 1e9);
-  const place = await previewFolder(h), name = "it's -ż.pdf";
-  assert.deepEqual(fs.readdirSync(tmp).sort(), ["herdr-preview.mine", "herdr-preview.new", "other", place.folder.split("/").pop()].sort());
+  const all = join(tmp, `herdr-files-previews-${os.userInfo().uid}`), name = "it's -ż.pdf";
+  fs.symlinkSync(root, all);
+  await assert.rejects(previewFolder(h), /not a folder of yours/);
+  fs.rmSync(all);
+  for (const n of ["preview.old", "preview.new", "mine"]) fs.mkdirSync(join(all, n), { recursive: true });
+  for (const n of ["preview.old", "mine"]) fs.utimesSync(join(all, n), 1e9, 1e9);
+  const place = await previewFolder(h);
+  assert.equal(join(place.folder, ".."), all);
+  assert.deepEqual(fs.readdirSync(all).sort(), ["mine", "preview.new", place.folder.split("/").pop()].sort());
+  assert.equal(fs.statSync(all).mode & 0o777, 0o700);
   fs.writeFileSync(join(place.folder, name), "x");
   // An app that stays open must not hold the window up.
   opener(`printf %s "$1" > ${opened}; exec sleep 6`);
@@ -295,6 +324,10 @@ test("a preview opens a read-only copy and says when it can't", { skip: process.
   opener("exit 3");
   await assert.rejects(openPreview(h, place, name), /No app/);
   await assert.rejects(openPreview(h, place, "x.exe"), /not opened/);
+  await assert.rejects(openPreviews(h), /No file manager/);
+  opener(`printf %s "$1" > ${opened}`);
+  assert.equal(await openPreviews(h), all);
+  assert.equal(fs.readFileSync(opened, "utf8"), all);
   await dropPreview(h, place);
   assert.ok(!fs.existsSync(place.folder));
 });
@@ -302,16 +335,16 @@ test("a preview opens a read-only copy and says when it can't", { skip: process.
 test("from WSL, a preview goes to a Windows disk and Windows opens it", async () => {
   const ran = [], ok = (stdout = "") => ({ code: 0, stdout, stderr: "" }), id = "0".repeat(32);
   const h = { windows: false, exec: async (cmd, args) => {
-    if (cmd === "wslpath") return ok(args[0] === "-w" ? "\\\\wsl.localhost\\U\\\n" : "/mnt/c/T/herdr-preview-x\n");
+    if (cmd === "wslpath") return ok(args[0] === "-w" ? "\\\\wsl.localhost\\U\\\n" : "/mnt/c/T/preview-x\n");
     if (cmd === "powershell.exe") throw new Error("not in PATH");
     assert.match(cmd, /^\/mnt\/c\/.*powershell\.exe$/);
     ran.push(args.at(-1));
-    return ok(ran.at(-1).includes("CreateDirectory") ? `C:\\T\\herdr-preview-${id}\r\n` : "");
+    return ok(ran.at(-1).includes("CreateDirectory") ? `C:\\T\\preview-${id}\r\n` : "");
   } };
   const place = await previewFolder(h);
-  assert.equal(place.folder, "/mnt/c/T/herdr-preview-x");
+  assert.equal(place.folder, "/mnt/c/T/preview-x");
   await openPreview(h, place, "it's.pdf");
-  assert.ok(ran.at(-1).includes(`'C:\\T\\herdr-preview-${id}\\it''s.pdf'`) && ran.at(-1).includes("Invoke-Item"));
+  assert.ok(ran.at(-1).includes(`'C:\\T\\preview-${id}\\it''s.pdf'`) && ran.at(-1).includes("Invoke-Item"));
   await assert.rejects(openPreview(h, place, "run.bat"), /not opened/);
 });
 
