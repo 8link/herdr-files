@@ -8,6 +8,7 @@ The window opens in the terminal's folder. For a terminal on your own computer i
 - Send and download files and whole folders, with a progress bar.
 - See how full the server's disks are, and which folders take the space.
 - Preview a remote file in your own apps, also straight from a path in the terminal.
+- See whether your AI agents can reach each other through Herdr, and connect them.
 - Rename and delete files and folders, make new folders, or copy paths.
 - Type or paste a path to go straight to a folder or file.
 - Sort by name, date or size.
@@ -120,6 +121,25 @@ The file opens in your system's app for its type. The copy is read-only, and cha
 - Any other text, such as scripts, settings and HTML, opens as plain text: the copy gets `.txt` added to its name. So nothing is run.
 - Programs, archives and other binary files have no preview. Download them instead.
 
+### AI agents
+
+![The AI agents window](docs/agents.png)
+
+Agents in Herdr can pass work to each other with `hc`, the command of herdr-core. **Agents** in the tab bar shows whether those on the
+terminal's machine know that: Claude Code, Codex, OpenCode, Grok and Hermes. Green means all do, orange that something is missing. Click it for details.
+
+**Connect** sets it up, on that machine only:
+
+- It adds herdr-core's skill where it is missing.
+- It adds a short text to the instructions Claude Code, Codex and OpenCode read in every project. The window shows it in full. Your own text there stays.
+- It turns off Codex's `daemon_auto_start`. With it, all Codex terminals share one background server and Herdr takes them for a single terminal.
+
+Then tell Claude "give this to Codex", in any language, and it sends it to the Codex of the same workspace, or starts one. Agents read their
+instructions when they start, so this holds for those you start afterwards. The light shows how they are set up, not what an agent will do.
+
+**Remove instructions** takes the text out again. Uninstalling herdr-files does not, so press it first.
+To undo the Codex setting: `codex features enable daemon_auto_start`.
+
 ## What you need
 
 - The remote machine added to Herdr over SSH (`hc machine ls` lists it), not with `--via`.
@@ -152,8 +172,9 @@ Everything is in Herdr's own folder, `~/.config/herdr-app` (on Windows too):
 - `mods/file-transfer`: the window.
 - `mods/herdr-files-disk`: the disk space window.
 - `mods/herdr-files-update`: the update window.
+- `mods/herdr-files-agents`: the AI agents window.
 - `mods/file-transfer-menu`: the terminal's right-click menu with file transfer and Preview added.
-- `mods/sheet-tabs-herdr-files`: a copy of Herdr's tab bar with the Transfer and Disk buttons.
+- `mods/sheet-tabs-herdr-files`: a copy of Herdr's tab bar with the Transfer, Disk and Agents buttons.
 - `layouts/<your layout>-herdr-files.json`: a copy of your layout that uses these. It is switched on.
 
 Your own layout is not changed; switch back to it in Settings at any time.
@@ -165,7 +186,7 @@ For only the window and the command palette entry, copy `mods/file-transfer` int
 
 ## Uninstall
 
-With the app open. This switches back to your own layout and removes the six items above.
+With the app open. This switches back to your own layout and removes the seven items above.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/8link/herdr-files/main/install.sh | sh -s -- --uninstall

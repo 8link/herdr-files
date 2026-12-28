@@ -67,8 +67,8 @@ PY
 # A commit as people know it.
 short() { if [ "$1" ]; then printf %.7s "$1"; else echo "an older version"; fi; }
 
-# The Disk button's own code, which the tab bar has to have beside it.
-disk_files() { cp "$here/mods/herdr-files-disk/disk.js" "$here/mods/herdr-files-disk/disk-button.js" "$home/mods/$bar/"; }
+# The buttons' own code, which the tab bar has to have beside it.
+button_files() { cp "$here/mods/herdr-files-disk/disk.js" "$here/mods/herdr-files-disk/disk-button.js" "$here/mods/herdr-files-agents/agents.js" "$here/mods/herdr-files-agents/agents-button.js" "$home/mods/$bar/"; }
 
 install() {
   version=
@@ -93,7 +93,7 @@ install() {
     fail "$home/layouts/$new.json exists but is not from this installer (or a run was interrupted). Rename or delete it, then run this again"
   fi
 
-  for m in file-transfer file-transfer-menu herdr-files-disk herdr-files-update; do
+  for m in file-transfer file-transfer-menu herdr-files-disk herdr-files-update herdr-files-agents; do
     mkdir -p "$home/mods/$m"
     cp "$here/mods/$m"/* "$home/mods/$m/"
     herdr check "$home/mods/$m" >/dev/null 2>&1 || fail "$m does not load; run: $app check $home/mods/$m"
@@ -101,14 +101,14 @@ install() {
 
   # Checked before copying: a copy that cannot get the buttons is of no use.
   button=1
-  if [ ! -d "$home/mods/$bar" ] && ! tab_bar check "$home/mods/sheet-tabs/main.js" tab-bar disk-button; then
+  if [ ! -d "$home/mods/$bar" ] && ! tab_bar check "$home/mods/sheet-tabs/main.js" tab-bar disk-button agents-button; then
     button=
-    echo "This Herdr version's tab bar is different, so there are no Transfer and Disk buttons. Use the right-click menu or the command palette."
+    echo "This Herdr version's tab bar is different, so there are no Transfer, Disk and Agents buttons. Use the right-click menu or the command palette."
   elif [ ! -d "$home/mods/$bar" ]; then
     herdr do mod.clone --name sheet-tabs --as "$bar" >/dev/null || fail "cannot copy Herdr's tab bar"
     wait_for "$home/mods/$bar/main.js"
-    disk_files
-    tab_bar patch "$home/mods/$bar/main.js" tab-bar disk-button || fail "cannot add the buttons; delete $home/mods/$bar, then run this again"
+    button_files
+    tab_bar patch "$home/mods/$bar/main.js" tab-bar disk-button agents-button || fail "cannot add the buttons; delete $home/mods/$bar, then run this again"
   else
     # Copies made before the window could be resized give it a fixed size.
     python3 - "$home/mods/$bar/main.js" <<'PY' || fail "cannot update $home/mods/$bar/main.js"
@@ -122,10 +122,13 @@ if now != code:
     os.chmod(new, 0o644)
     os.replace(new, path)
 PY
-    disk_files
+    button_files
     # Copies made before there was a Disk button.
     grep -q 'disk-button.js' "$home/mods/$bar/main.js" || tab_bar patch "$home/mods/$bar/main.js" disk-button ||
       echo "Your copy of the tab bar was changed, so there is no Disk button. To get it, uninstall and install again."
+    # And before there was an Agents button.
+    grep -q 'agents-button.js' "$home/mods/$bar/main.js" || tab_bar patch "$home/mods/$bar/main.js" agents-button ||
+      echo "Your copy of the tab bar was changed, so there is no Agents button. To get it, uninstall and install again."
   fi
   if [ ! -f "$home/layouts/$new.json" ]; then
     herdr do layout.clone "$(python3 -c 'import json,sys; print(json.dumps({"name": sys.argv[1], "as": sys.argv[2]}))' "$layout" "$new")" >/dev/null || fail "cannot copy the layout $layout"
@@ -178,12 +181,12 @@ uninstall() {
   done
   # A layout of your own that uses the mods would break without them.
   for f in "$home"/layouts/*.json; do
-    if [ -f "$f" ] && grep -Eq '"(file-transfer|file-transfer-menu|herdr-files-disk|herdr-files-update|sheet-tabs-herdr-files)"' "$f"; then
+    if [ -f "$f" ] && grep -Eq '"(file-transfer|file-transfer-menu|herdr-files-disk|herdr-files-update|herdr-files-agents|sheet-tabs-herdr-files)"' "$f"; then
       fail "$f uses these mods, so they were kept. Change it, then run this again"
     fi
   done
   if [ -f "$home/mods/$bar/main.js" ] && grep -q 'mod: "file-transfer"' "$home/mods/$bar/main.js"; then rm -rf -- "$home/mods/$bar"; fi
-  rm -rf -- "$home/mods/file-transfer" "$home/mods/file-transfer-menu" "$home/mods/herdr-files-disk" "$home/mods/herdr-files-update"
+  rm -rf -- "$home/mods/file-transfer" "$home/mods/file-transfer-menu" "$home/mods/herdr-files-disk" "$home/mods/herdr-files-update" "$home/mods/herdr-files-agents"
   echo "herdr-files is uninstalled. Layout \"$layout\" is on."
 }
 

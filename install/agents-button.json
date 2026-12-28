@@ -1,0 +1,22 @@
+[
+  {
+    "old": "import { watchDisk, diskButton, DISK_WIDTH } from \"./disk-button.js\";\n",
+    "new": "import { watchDisk, diskButton, DISK_WIDTH } from \"./disk-button.js\";\nimport { watchAgents, agentsButton, AGENTS_WIDTH } from \"./agents-button.js\";\n"
+  },
+  {
+    "old": "    this.disk = watchDisk(cx);\n",
+    "new": "    this.disk = watchDisk(cx);\n    this.agentsLight = watchAgents(cx);\n"
+  },
+  {
+    "old": "const panelWidths = DISK_WIDTH + ",
+    "new": "const panelWidths = AGENTS_WIDTH + DISK_WIDTH + "
+  },
+  {
+    "old": "\"changes\").length * 32 + 64;",
+    "new": "\"changes\").length * 32 + 96;"
+  },
+  {
+    "old": "        .when(panelIcons, el => el.child(diskButton(this.disk, panelLabels)))\n",
+    "new": "        .when(panelIcons, el => el.child(diskButton(this.disk, panelLabels)))\n        .when(panelIcons, el => el.child(agentsButton(this.agentsLight, panelLabels)))\n"
+  }
+]

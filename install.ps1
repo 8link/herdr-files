@@ -87,9 +87,9 @@ function Add-Button($file, $from, [string[]]$buttons) {
     }
     $code
 }
-# The Disk button's own code, which the tab bar has to have beside it.
-function Copy-DiskFiles($from) {
-    foreach ($file in "disk.js", "disk-button.js") { Copy-Item -LiteralPath (Join-Path $from "mods\herdr-files-disk\$file") -Destination (Join-Path $mods $bar) -Force }
+# The buttons' own code, which the tab bar has to have beside it.
+function Copy-ButtonFiles($from) {
+    foreach ($file in "herdr-files-disk\disk.js", "herdr-files-disk\disk-button.js", "herdr-files-agents\agents.js", "herdr-files-agents\agents-button.js") { Copy-Item -LiteralPath (Join-Path $from "mods\$file") -Destination (Join-Path $mods $bar) -Force }
 }
 
 # A commit as people know it.
@@ -120,7 +120,7 @@ function Install-Files($from, $version) {
 
     # Written again at the end, so that a run cut short is not taken for a finished one.
     if ($old) { Remove-Item -LiteralPath $versionFile -Force }
-    foreach ($name in "file-transfer", "file-transfer-menu", "herdr-files-disk", "herdr-files-update") {
+    foreach ($name in "file-transfer", "file-transfer-menu", "herdr-files-disk", "herdr-files-update", "herdr-files-agents") {
         $to = Join-Path $mods $name
         New-Item -ItemType Directory -Force $to | Out-Null
         Get-ChildItem -LiteralPath (Join-Path $from "mods\$name") -File | Copy-Item -Destination $to -Force
@@ -131,29 +131,35 @@ function Install-Files($from, $version) {
     # Checked before copying: a copy that cannot get the buttons is of no use.
     $button = $true
     if (-not (Test-Path -LiteralPath $barFile)) {
-        if (Add-Button (Join-Path $mods "sheet-tabs\main.js") $from "tab-bar", "disk-button") {
+        if (Add-Button (Join-Path $mods "sheet-tabs\main.js") $from "tab-bar", "disk-button", "agents-button") {
             $r = Herdr @("do", "mod.clone", "--name", "sheet-tabs", "--as", $bar)
             if (-not $r.Ok) { Fail "cannot copy Herdr's tab bar: $($r.Output) $($r.Error)" }
             Wait-File $barFile
-            Copy-DiskFiles $from
-            $code = Add-Button $barFile $from "tab-bar", "disk-button"
+            Copy-ButtonFiles $from
+            $code = Add-Button $barFile $from "tab-bar", "disk-button", "agents-button"
             if (-not $code) { Fail "cannot add the buttons; delete $(Join-Path $mods $bar), then run this again" }
             Save-Text $barFile $code
         } else {
             $button = $false
-            Write-Host "This Herdr version's tab bar is different, so there are no Transfer and Disk buttons. Use the right-click menu or the command palette."
+            Write-Host "This Herdr version's tab bar is different, so there are no Transfer, Disk and Agents buttons. Use the right-click menu or the command palette."
         }
     } else {
         # Copies made before the window could be resized give it a fixed size.
         $code = Read-Text $barFile
         $now = $code.Replace('mod: "file-transfer", kind: "window", width: 560, height: 560 }', 'mod: "file-transfer", kind: "window" }')
         if ($now -cne $code) { Save-Text $barFile $now }
-        Copy-DiskFiles $from
+        Copy-ButtonFiles $from
         # Copies made before there was a Disk button.
         if (-not $now.Contains("disk-button.js")) {
             $now = Add-Button $barFile $from "disk-button"
             if ($now) { Save-Text $barFile $now }
             else { Write-Host "Your copy of the tab bar was changed, so there is no Disk button. To get it, uninstall and install again." }
+        }
+        # And before there was an Agents button.
+        if (-not (Has-Text $barFile "agents-button.js")) {
+            $now = Add-Button $barFile $from "agents-button"
+            if ($now) { Save-Text $barFile $now }
+            else { Write-Host "Your copy of the tab bar was changed, so there is no Agents button. To get it, uninstall and install again." }
         }
     }
     if (-not (Test-Path -LiteralPath $layoutFile)) {
@@ -204,13 +210,13 @@ function Uninstall-Files {
         Get-ChildItem -LiteralPath $layouts -Filter "*-herdr-files.json" -File | Where-Object { Has-Text $_.FullName '"file-transfer-menu"' } | Remove-Item -Force
         # A layout of your own that uses the mods would break without them.
         foreach ($file in Get-ChildItem -LiteralPath $layouts -Filter "*.json" -File) {
-            if ((Read-Text $file.FullName) -cmatch '"(file-transfer|file-transfer-menu|herdr-files-disk|herdr-files-update|sheet-tabs-herdr-files)"') {
+            if ((Read-Text $file.FullName) -cmatch '"(file-transfer|file-transfer-menu|herdr-files-disk|herdr-files-update|herdr-files-agents|sheet-tabs-herdr-files)"') {
                 Fail "$($file.FullName) uses these mods, so they were kept. Change it, then run this again"
             }
         }
     }
     if (Has-Text (Join-Path $mods "$bar\main.js") 'mod: "file-transfer"') { Remove-Item -LiteralPath (Join-Path $mods $bar) -Recurse -Force }
-    foreach ($name in "file-transfer", "file-transfer-menu", "herdr-files-disk", "herdr-files-update") {
+    foreach ($name in "file-transfer", "file-transfer-menu", "herdr-files-disk", "herdr-files-update", "herdr-files-agents") {
         $folder = Join-Path $mods $name
         if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
     }
