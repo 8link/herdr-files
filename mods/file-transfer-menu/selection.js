@@ -24,3 +24,32 @@ export function selectedText(selection, read) {
   });
   return text.trim();
 }
+
+/** The web address in selected text, or null. Only http and https, so that nothing else can be started. */
+export function webAddress(text) {
+  const lines = text.split("\n").map((l) => l.replace(/^[\s│┃]+|[\s│┃]+$/g, ""));
+  const at = lines.findIndex((l) => /https?:\/\//i.test(l));
+  let url;
+  if (at >= 0) {
+    let line = lines[at];
+    // Broken over rows: goes on as long as it fills a row to its end and the next is one piece too.
+    for (const next of lines.slice(at + 1)) {
+      if (!/https?:\/\/\S*[^\s.,;:!?)\]}>"'`*]$/i.test(line) || !/^\S+$/.test(next) || /^https?:\/\//i.test(next)) break;
+      line += next;
+    }
+    url = /https?:\/\/[^\s<>"'`“”‘’«»│┃]+/i.exec(line)?.[0].split("](")[0];
+  } else {
+    // As servers and people write them, when that is all there is.
+    const bare = text.trim().replace(/^["'`“”‘’<([{*]+/, "");
+    if (/^(?:(?:localhost|\d{1,3}(?:\.\d{1,3}){3}):\d{1,5}(?=$|[/?#.,;:!)\]}>"'`*])|www\.[a-z\d-]+\.[a-z])[^\s<>"'`“”‘’]*["'`“”‘’>]*[.,;:!?]*$/i.test(bare)) url = `http://${bare}`;
+  }
+  if (!url) return null;
+  // What follows an address in a sentence; a bracket only if it was not opened in the address.
+  for (let last; last !== url;) {
+    last = url;
+    url = url.replace(/["'`“”‘’>.,;:!?*]+$/, "");
+    for (const [open, shut] of ["()", "[]", "{}"])
+      if (url.endsWith(shut) && url.split(shut).length > url.split(open).length) url = url.slice(0, -1);
+  }
+  return /^https?:\/\/[^/?#]/i.test(url) ? url : null;
+}

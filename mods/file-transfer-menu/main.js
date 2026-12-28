@@ -6,9 +6,9 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { run, props, closeOverlay, openOverlay, theme, terminals, panes, focused, terminalRows } from "herdr";
-import { selectedText } from "./selection.js";
+import { selectedText, webAddress } from "./selection.js";
 
-const TRANSFER = "transfer", LINE = "line", COPY = "terminal.copy", PASTE = "terminal.paste";
+const TRANSFER = "transfer", LINE = "line", WEB = "web", COPY = "terminal.copy", PASTE = "terminal.paste";
 
 const isFocused = ({ pane, terminal }) => { const f = focused(); return f?.pane === pane && (f.shown ?? f.terminal) === terminal; };
 
@@ -26,7 +26,8 @@ function items() {
   const reachable = inTab && (pane.terminal === target.terminal || isFocused(target));
   const text = selected(term);
   // Of any text: whether it names a file shows only when looked for.
-  const preview = text ? [["Preview", TRANSFER, { terminal: target.terminal, preview: text }]] : [];
+  const url = webAddress(text);
+  const preview = url ? [["Preview", WEB, url]] : text ? [["Preview", TRANSFER, { terminal: target.terminal, preview: text }]] : [];
   return [
     ...(reachable ? [...(term?.selection ? [["Copy", COPY]] : []), ...preview, ["Paste", PASTE], [null, LINE]] : text ? [...preview, [null, LINE]] : []),
     ...(target.terminal?.includes("/")
@@ -54,7 +55,7 @@ export default class TransferMenu extends View {
     this.handle.focus();
   }
 
-  choose(item) {
+  choose(item, cx) {
     if (!item) return;
     if (item[1] === COPY || item[1] === PASTE) {
       // Before closing: until then no other terminal has the keyboard, so the focused pane is what counts.
@@ -64,7 +65,9 @@ export default class TransferMenu extends View {
       return void closeOverlay(props().overlay);
     }
     closeOverlay(props()?.overlay);
-    if (item[1] === TRANSFER) openOverlay({ mod: "file-transfer", kind: "window", props: item[2] });
+    // In the browser of the computer this window is on, wherever the terminal is.
+    if (item[1] === WEB) cx.open_url(item[2]);
+    else if (item[1] === TRANSFER) openOverlay({ mod: "file-transfer", kind: "window", props: item[2] });
     else run(item[1], item[2]);
   }
 
@@ -76,7 +79,7 @@ export default class TransferMenu extends View {
       .on_key_down((e, cx) => {
         if (e.key === "down") this.at = (this.at + 1) % Math.max(1, list.length);
         else if (e.key === "up") this.at = (this.at + list.length - 1) % Math.max(1, list.length);
-        else if (e.key === "enter") this.choose(list[this.at]);
+        else if (e.key === "enter") this.choose(list[this.at], cx);
         else if (e.key === "escape") closeOverlay(props()?.overlay);
         else return;
         cx.notify();
@@ -87,7 +90,7 @@ export default class TransferMenu extends View {
           : h_flex().id(`item-${i}`).h(31).px(8).items_center().rounded(7).cursor_pointer().text_color(t.foreground)
               .when(item === list[this.at], (el) => el.bg(t.selected))
               .hover((s) => s.bg(t.hover))
-              .on_click(() => this.choose(item))
+              .on_click((_e, cx) => this.choose(item, cx))
               .child(item[0])));
   }
 }

@@ -63,6 +63,7 @@ Preview: the file opens on your computer. If there is no such file, a small wind
 - Paths are looked for from the terminal's folder, then from the top of its git repository.
 - Quotes, brackets and line numbers around the path don't matter, nor does a path broken over two rows.
 - If the path is a folder, the files window opens there.
+- A web address, such as `http://192.168.1.20:8080`, opens in the browser on your computer. `localhost` there means your computer, not the server.
 - If the program in the terminal takes the mouse, hold Shift to select and to right-click.
 
 ### Right-click menu in the window

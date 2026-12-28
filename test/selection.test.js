@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
-import { selectedText } from "../mods/file-transfer-menu/selection.js";
+import { selectedText, webAddress } from "../mods/file-transfer-menu/selection.js";
 import { pathsIn, firstPath } from "../mods/file-transfer/transfer.js";
 
 const row = (text, wrapped = false) => ({ wrapped, cells: [...text].map((c) => ({ text: c === " " ? "" : c, wide: c === "日" })) });
@@ -21,6 +21,17 @@ test("reads the selected cells, in either direction and over wrapped rows", () =
   assert.equal(selectedText(null, read), "");
   assert.equal(selectedText(at(0, 0, 500, 0), read), "");
   assert.equal(selectedText(at(0, 0, 0, 3), () => null), "");
+});
+
+test("finds the web address in what programs print", () => {
+  for (const [text, url] of [
+    ["http://192.168.10.149:8080/.", "http://192.168.10.149:8080/"], ["http://192.168.10.149:8080/", "http://192.168.10.149:8080/"],
+    ["see https://a.pl/x?q=1&b=2#c, or", "https://a.pl/x?q=1&b=2#c"], ["(https://a.pl/x)", "https://a.pl/x"], ["https://a.pl/x_(y)", "https://a.pl/x_(y)"],
+    ["[docs](https://a.pl/x).", "https://a.pl/x"], ["[https://a.pl](https://a.pl)", "https://a.pl"], ["**`https://a.pl`**", "https://a.pl"], ["http://[::1]:80", "http://[::1]:80"],
+    ["https://a.pl/very/lo\n  ng/path", "https://a.pl/very/long/path"], ["https://a.pl/x.\nNext", "https://a.pl/x"], ["https://a.pl/x\nand more", "https://a.pl/x"], ["https://a.pl\nhttps://b.pl", "https://a.pl"],
+    ["localhost:3000", "http://localhost:3000"], ["`192.168.1.2:80/a`.", "http://192.168.1.2:80/a"], ["192.168.10.149:8080.", "http://192.168.10.149:8080"], ["www.a.pl", "http://www.a.pl"],
+    ["src/app.js:12", null], ["file:///etc/passwd", null], ["javascript:alert(1)", null], ["http://", null], ["1.2.3.4", null], ["localhost:3000 is up", null], ["", null],
+  ]) assert.equal(webAddress(text), url, text);
 });
 
 test("finds the path in what programs print", () => {
