@@ -218,6 +218,60 @@ export async function whatIs(host, on, path) {
   return r.stdout.trim();
 }
 
+/** The paths that text selected in a terminal may mean, likeliest first. Programs print them in quotes
+ *  or brackets, with a line number after them, or broken over several rows. */
+export function pathsIn(text, windows) {
+  const lines = text.split("\n").map((l) => l.replace(/^[\s│┃▌▎⎿●•]+|[\s│┃]+$/g, "")).filter(Boolean);
+  const found = [];
+  const add = (path) => {
+    // C0 and C1 controls: in no path anybody means.
+    if (path && path.length <= 4096 && !/[\u0000-\u001f\u007f-\u009f\ufffd]/.test(path) && !found.includes(path)) found.push(path);
+  };
+  for (const whole of [lines.join(""), lines.join(" ")]) {
+    add(whole);
+    // [text](path) of Markdown, and Read(path) as agents show what they do.
+    let path = /^(?:\[[^\]]*\]|[A-Za-z]+)\((.+)\)[.,;:]*$/.exec(whole)?.[1] ?? whole;
+    for (let last; last !== path;) {
+      last = path;
+      path = path.replace(/^["'`“”‘’<([{]+|["'`“”‘’>,;:!?]+$/g, "").replace(/[)\]}]+$/, (end) => (/[([{]/.test(path) ? end : "")).trim();
+    }
+    if (/^file:\/\//i.test(path)) {
+      path = path.replace(/^file:\/\/[^/]*/i, "");
+      try { path = decodeURIComponent(path); } catch {}
+      if (windows) path = path.replace(/^\/(?=[a-z]:)/i, "");
+    }
+    add(path);
+    const dotless = path.replace(/\.+$/, "");
+    // :12, :12:5, :12-20, (12,5), #L12, #L12-L20
+    const plain = dotless.replace(/(?::\d+(?:[:-]\d+)*|\(\d+(?:[,:]\s*\d+)*\)|#L\d+(?:-L?\d+)?):?$/, "");
+    for (const p of [dotless, plain]) {
+      add(p);
+      // @path as agents take it, a/path and b/path of git diff.
+      add(p.replace(/^@/, ""));
+      add(p.replace(/^[ab]\//, ""));
+      // Git Bash.
+      if (windows) add(p.replace(/^\/([a-z])\//i, "$1:/"));
+    }
+  }
+  return found;
+}
+
+/** The first of the paths that is there: { path, kind }, `path` from the top and `kind` "file", "folder"
+ *  or "other"; else null. Relative ones are from the home folder. */
+export async function firstPath(host, on, paths) {
+  if (!paths.length) return null;
+  const names = { f: "file", d: "folder", o: "other" };
+  const r = check(onWindows(host, on)
+    ? await tryPowershell(host, `$found = ''; foreach ($q in @(${paths.map(quote).join(",")})) { try { $p = [IO.Path]::GetFullPath([IO.Path]::Combine([Environment]::GetFolderPath('UserProfile'), $q)) } catch { continue }; if ([IO.File]::Exists($p)) { $found = "f$p"; break }; if ([IO.Directory]::Exists($p)) { $found = "d$p"; break } }; [Console]::Out.Write($found)`)
+    : await sh(host, on, `for p; do
+  case $p in /*) ;; *) p=$HOME/$p ;; esac
+  if [ -f "$p" ]; then k=f; elif [ -d "$p" ]; then k=d; elif [ -e "$p" ]; then k=o; else continue; fi
+  printf '%s' "$k$p"
+  exit 0
+done`, paths), "Cannot look for this file");
+  return r.stdout ? { kind: names[r.stdout[0]], path: r.stdout.slice(1) } : null;
+}
+
 /** Folders and files in a folder whose names start with `start`, in any case:
  *  [{ kind, name }]. Hidden ones only when it starts with a dot. */
 export async function suggest(host, on, folder, start) {

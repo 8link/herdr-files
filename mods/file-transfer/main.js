@@ -1,12 +1,13 @@
 // Sends files to, and downloads files from, the machine a terminal runs on.
 // For a terminal on this computer it shows this computer's files, with nothing to transfer.
-// Props (all optional): { terminal: "machine/t7", action: "send", folder: "/srv" }.
+// Props (all optional): { terminal: "machine/t7", action: "send", folder: "/srv", preview: "src/a.js:12" }.
+// With `preview`, text that names a file, it only opens a preview of that file, in a small window.
 // Without a terminal it uses the focused one.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exec, hc, panes, spaces, terminals, focused, pickFiles, pickFolder, props, closeOverlay, openOverlay, theme, window, settings, home, shared, setShared, notify, checking } from "herdr";
-import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, freePaths, baseName, joinPath, badLocalName, guestPaths, onWindowsDisk, rename, remove, makeFolder, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, openPreviews, dropPreview, addressPath, nameStart, parentOf, projectFolder, copyHere, unquoted, whatIs, suggest, sortEntries, sizeText, dateText, LIST_LIMIT } from "./transfer.js";
+import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, freePaths, baseName, joinPath, badLocalName, guestPaths, onWindowsDisk, rename, remove, makeFolder, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, openPreviews, dropPreview, addressPath, nameStart, parentOf, pathsIn, firstPath, projectFolder, copyHere, unquoted, whatIs, suggest, sortEntries, sizeText, dateText, LIST_LIMIT } from "./transfer.js";
 
 const message = (e) => String(e?.message ?? e);
 const LAST_FOLDER = "file-transfer.folder", SORT = "file-transfer.sort";
@@ -45,6 +46,7 @@ export default class FileTransfer extends View {
     this.error = null;
     this.local = null;        // our own picker for this computer, while it shows
     this.note = null;         // where the last files went
+    this.quick = null;        // { name, missing, from } while only previewing what was selected
     if (checking()) return;
     this.handle.focus();
     // Tab moves the keyboard to the next field unless something further in has its own use for it.
@@ -66,6 +68,7 @@ export default class FileTransfer extends View {
       cx.notify();
     });
     const start = props()?.folder ?? panes().find((p) => p.terminal === terminal)?.cwd ?? terminals().find((t) => t.address === terminal)?.cwd ?? null;
+    if (terminal && props()?.preview) return this.previewSelected(props().preview, start, cx);
     cx.spawn(async (cx) => { await sweep(this.host(cx)).catch(() => {}); });
     cx.spawn(async (cx) => {
       let moved = false;
@@ -386,6 +389,41 @@ export default class FileTransfer extends View {
     this.task(cx, "Preparing the preview…", (cx) => this.showPreview(entry.name, cx));
   }
 
+  // Previews the file that text selected in the terminal names, and closes. A folder opens as usual.
+  previewSelected(text, start, cx) {
+    const paths = pathsIn(text, this.windows);
+    const quick = this.quick = { name: paths[0] ?? text.slice(0, 200), missing: false, from: start };
+    this.busy = "Looking for the file…";
+    cx.spawn(async (cx) => {
+      try {
+        const host = this.host(cx);
+        // Programs name files from the folder they run in, or from the top of the project.
+        const folders = start ? [...new Set([start, await projectFolder(host, this.on, start)])] : [""];
+        const found = await firstPath(host, this.on, paths.flatMap((p) => folders.map((folder) => folder ? addressPath(p, folder, this.windows) : p.replace(/^~[\\/]+/, "")).filter(Boolean)));
+        if (found?.kind === "other") throw new Error("This is neither a file nor a folder.");
+        if (found && this.on) this.machine = await findMachine(host, this.on);
+        if (found?.kind === "folder") {
+          this.folder = await listFolder(host, this.on, found.path);
+          this.quick = null;
+        } else if (found) {
+          quick.name = baseName(found.path, this.windows);
+          this.folder = { path: parentOf(found.path, this.windows), entries: [], limited: false };
+          await this.showPreview(quick.name, cx);
+          if (this.note || quick.stopped) return closeOverlay(props().overlay);
+          this.error = this.rows[0]?.error ?? "This file could not be opened.";
+        } else quick.missing = true;
+      } catch (e) {
+        if (quick.stopped) return closeOverlay(props().overlay);
+        this.error = message(e);
+      }
+      this.busy = null;
+      cx.notify();
+      if (!quick.missing) return;
+      await cx.sleep(5000);
+      closeOverlay(props().overlay);
+    });
+  }
+
   // Copies the file to a temporary folder and opens it with this computer's app for it.
   async showPreview(file, cx) {
     this.busy = "Preparing the preview…";
@@ -516,7 +554,8 @@ export default class FileTransfer extends View {
   }
 
   leave(cx) {
-    if (this.menu) this.menu = null;
+    if (this.quick && this.job) { this.quick.stopped = true; this.stop(cx); }
+    else if (this.menu) this.menu = null;
     else if (this.address) this.closeAddress();
     else if (this.question) this.question.answer(false);
     else if (this.local) this.local.resolve(null);
@@ -627,6 +666,27 @@ export default class FileTransfer extends View {
     const question = this.question, menu = idle ? this.menu : null, items = menu ? this.menuItems(menu.entry) : [];
     const label = { waiting: "waiting", packing: "packing…", unpacking: "unpacking…", done: "done", failed: "failed" };
     const progress = this.job ? this.progress() : null;
+
+    if (this.quick) {
+      const { name, missing, from } = this.quick, width = Math.min(420, size.width);
+      return v_flex().id("file-transfer-preview").track_focus(this.handle).w(width).flex_none().p(16).gap(10).bg(t.popover).text_size(13).text_color(t.foreground)
+        .on_key_down((e, cx) => {
+          if (e.key !== "escape" && !(e.key === "enter" && !this.busy && !this.job)) return;
+          cx.stop_propagation();
+          this.leave(cx);
+        })
+        .child(h_flex().items_center().gap(8)
+          .child(div().flex_1().min_w(0).text_size(15).font_semibold().when(missing || Boolean(this.error), (el) => el.text_color(t.ansi1))
+            .child(missing ? "File not found" : this.error ? "No preview" : "Preview"))
+          .child(button("ft-close", this.job ? "Stop" : "Close", true, false, (cx) => this.leave(cx))))
+        .child(div().w(width - 32).truncate().text_ellipsis_start().font_family(MONO).text_size(12).child(name))
+        .when(missing, (el) => el.child(div().text_color(t.muted).child(`There is no such file on ${this.on ?? "this computer"}${from ? `, looking from ${from}` : ""}.`)))
+        .when(Boolean(this.error), (el) => el.child(div().child(this.error)))
+        .when(Boolean(this.busy), (el) => el.child(div().text_color(t.muted).child(this.busy)))
+        .when(Boolean(progress), (el) => el
+          .child(div().text_color(t.muted).child(progress.detail || progress.text))
+          .child(div().w(width - 32).h(8).rounded(4).bg(t.hover).child(div().h(8).w(Math.max(8, (width - 32) * progress.share)).rounded(4).bg(t.accent))));
+    }
 
     return v_flex().id("file-transfer").track_focus(this.handle).relative().w(size.width).h(size.height).flex_none().p(16).gap(10).bg(t.popover).text_size(13).text_color(t.foreground)
       .on_mouse_down("right", (e, cx) => {

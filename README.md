@@ -7,7 +7,7 @@ The window opens in the terminal's folder. For a terminal on your own computer i
 
 - Send and download files and whole folders, with a progress bar.
 - See how full the server's disks are, and which folders take the space.
-- Preview a remote file in your own apps.
+- Preview a remote file in your own apps, also straight from a path in the terminal.
 - Rename and delete files and folders, make new folders, or copy paths.
 - Type or paste a path to go straight to a folder or file.
 - Sort by name, date or size.
@@ -56,6 +56,14 @@ are replaced, others stay. The sorting and window size are remembered.
 ### Right-click menu in the terminal
 
 **Copy** copies the selected text and shows only when text is selected. **Paste** pastes at the cursor.
+
+**Preview** shows when text is selected too. Select a path in the output, such as `src/app.js:120` from an AI agent, right-click it and choose
+Preview: the file opens on your computer. If there is no such file, a small window says **File not found** and closes by itself.
+
+- Paths are looked for from the terminal's folder, then from the top of its git repository.
+- Quotes, brackets and line numbers around the path don't matter, nor does a path broken over two rows.
+- If the path is a folder, the files window opens there.
+- If the program in the terminal takes the mouse, hold Shift to select and to right-click.
 
 ### Right-click menu in the window
 
@@ -141,7 +149,7 @@ Everything is in Herdr's own folder, `~/.config/herdr-app` (on Windows too):
 - `mods/file-transfer`: the window.
 - `mods/herdr-files-disk`: the disk space window.
 - `mods/herdr-files-update`: the update window.
-- `mods/file-transfer-menu`: the terminal's right-click menu with the two items added.
+- `mods/file-transfer-menu`: the terminal's right-click menu with file transfer and Preview added.
 - `mods/sheet-tabs-herdr-files`: a copy of Herdr's tab bar with the Transfer and Disk buttons.
 - `layouts/<your layout>-herdr-files.json`: a copy of your layout that uses these. It is switched on.
 

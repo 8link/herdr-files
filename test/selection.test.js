@@ -1,0 +1,56 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import { join } from "node:path";
+import { execFile } from "node:child_process";
+import { selectedText } from "../mods/file-transfer-menu/selection.js";
+import { pathsIn, firstPath } from "../mods/file-transfer/transfer.js";
+
+const row = (text, wrapped = false) => ({ wrapped, cells: [...text].map((c) => ({ text: c === " " ? "" : c, wide: c === "日" })) });
+
+test("reads the selected cells, in either direction and over wrapped rows", () => {
+  const all = [row("see src/a b.js now"), row("/srv/日x/lo", true), row("ng.txt end")];
+  const read = (from, count) => ({ rows: all.slice(from, from + count) });
+  const at = (a, b, c, d) => ({ start: { row: a, col: b }, end: { row: c, col: d } });
+  assert.equal(selectedText(at(0, 4, 0, 13), read), "src/a b.js");
+  assert.equal(selectedText(at(0, 13, 0, 4), read), "src/a b.js");
+  // The wide sign takes columns 5 and 6.
+  assert.equal(selectedText(at(1, 7, 1, 7), read), "x");
+  assert.equal(selectedText(at(1, 0, 2, 5), read), "/srv/日x/long.txt");
+  assert.equal(selectedText(null, read), "");
+  assert.equal(selectedText(at(0, 0, 500, 0), read), "");
+  assert.equal(selectedText(at(0, 0, 0, 3), () => null), "");
+});
+
+test("finds the path in what programs print", () => {
+  for (const [text, path] of [
+    ["src/a.js", "src/a.js"], ["`src/a.js`,", "src/a.js"], ["(src/a.js)", "src/a.js"], ["src/a.js.", "src/a.js"], ["src/a.js:12:5", "src/a.js"], ["src/a.js:12:", "src/a.js"],
+    ["src/a.js:3-9", "src/a.js"], ["src/a.js(3,9)", "src/a.js"], ["src/a.js#L3-L9", "src/a.js"], ["● Update(src/a.js)", "src/a.js"], ["[a](src/a.js#L3)", "src/a.js"],
+    ["@src/a.js", "src/a.js"], ["b/src/a.js", "src/a.js"], ["file:///srv/a%20b.md", "/srv/a b.md"], ["/srv/very/lo\n  ng.md", "/srv/very/long.md"], ["/srv/my\n  file.md", "/srv/my file.md"],
+    ["Copy (1).pdf", "Copy (1).pdf"], ["app/[id]/page.js", "app/[id]/page.js"], ["'it (1)'", "it (1)"],
+  ]) assert.ok(pathsIn(text, false).includes(path), `${text}: ${JSON.stringify(pathsIn(text, false))}`);
+  assert.equal(pathsIn("a:12", false)[0], "a:12");
+  assert.deepEqual(pathsIn(" \n ", false), []);
+  assert.deepEqual(pathsIn("a\u001bb", false), []);
+  assert.ok(pathsIn("file:///C:/x/a.md", true).includes("C:/x/a.md"));
+  assert.ok(pathsIn("/c/x/a.md", true).includes("c:/x/a.md"));
+  assert.ok(pathsIn("C:\\x\\a.md:7", true).includes("C:\\x\\a.md"));
+});
+
+const exec = (cmd, args) => new Promise((resolve, reject) => execFile(cmd, args, (e, stdout, stderr) => (e && typeof e.code !== "number" ? reject(e) : resolve({ code: e?.code ?? 0, stdout, stderr }))));
+const pwsh = await exec("pwsh", ["-v"]).then(() => true, () => false);
+for (const windows of [false, true])
+  test(`takes the first path that is there${windows ? " (PowerShell)" : ""}`, { skip: windows && !pwsh }, async () => {
+    const dir = fs.mkdtempSync(join(os.tmpdir(), "hf-find-"));
+    try {
+      fs.mkdirSync(join(dir, "sub"));
+      const file = join(dir, "it's ż $x.md");
+      fs.writeFileSync(file, "x");
+      const host = { windows, exec: (cmd, args) => exec(cmd === "powershell" ? "pwsh" : cmd, args) };
+      assert.deepEqual(await firstPath(host, null, [join(dir, "no"), file, join(dir, "sub")]), { kind: "file", path: file });
+      assert.deepEqual(await firstPath(host, null, [join(dir, "sub"), file]), { kind: "folder", path: join(dir, "sub") });
+      assert.equal(await firstPath(host, null, [join(dir, "no")]), null);
+      assert.equal(await firstPath(host, null, []), null);
+    } finally { fs.rmSync(dir, { recursive: true }); }
+  });

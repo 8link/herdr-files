@@ -5,11 +5,15 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, theme, terminals, panes, focused } from "herdr";
+import { run, props, closeOverlay, openOverlay, theme, terminals, panes, focused, terminalRows } from "herdr";
+import { selectedText } from "./selection.js";
 
 const TRANSFER = "transfer", LINE = "line", COPY = "terminal.copy", PASTE = "terminal.paste";
 
 const isFocused = ({ pane, terminal }) => { const f = focused(); return f?.pane === pane && (f.shown ?? f.terminal) === terminal; };
+
+// What is selected in the terminal the menu is for.
+const selected = (term) => (term?.selection ? selectedText(term.selection, (from, count) => terminalRows(term.address, from, count)) : "");
 
 function items() {
   const target = props()?.target ?? {};
@@ -20,8 +24,11 @@ function items() {
   const pane = panes().find((p) => p.pane === target.pane), inTab = Boolean(pane);
   // Herdr copies from and pastes into the focused pane, so only where that is sure to be this terminal.
   const reachable = inTab && (pane.terminal === target.terminal || isFocused(target));
+  const text = selected(term);
+  // Of any text: whether it names a file shows only when looked for.
+  const preview = text ? [["Preview", TRANSFER, { terminal: target.terminal, preview: text }]] : [];
   return [
-    ...(reachable ? [...(term?.selection ? [["Copy", COPY]] : []), ["Paste", PASTE], [null, LINE]] : []),
+    ...(reachable ? [...(term?.selection ? [["Copy", COPY]] : []), ...preview, ["Paste", PASTE], [null, LINE]] : text ? [...preview, [null, LINE]] : []),
     ...(target.terminal?.includes("/")
       ? [["Send files…", TRANSFER, { terminal: target.terminal, action: "send" }], ["Download files…", TRANSFER, { terminal: target.terminal }], [null, LINE]]
       // On this computer there is nothing to transfer, but files to look at.
