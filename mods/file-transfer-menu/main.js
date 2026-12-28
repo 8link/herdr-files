@@ -3,12 +3,19 @@
 // menu, so its pane items are repeated here (after Herdr's own `menu` mod,
 // Apache-2.0, https://github.com/herdrdev/herdr-app).
 
-import { View, div } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { run, props, closeOverlay, openOverlay, theme, terminals, panes, focused, terminalRows } from "herdr";
 import { selectedText, webAddress } from "./selection.js";
 
 const TRANSFER = "transfer", LINE = "line", WEB = "web", COPY = "terminal.copy", PASTE = "terminal.paste";
+
+// The icon of an item, by the start of its text.
+const ICONS = [["Copy", "copy"], ["Preview", "preview"], ["Download", "download"], ["Paste", "paste"], ["Send files", "send"], ["Browse", "folder"], ["Rename", "rename"],
+  ["Split right", "right"], ["Split down", "down"], ["Zoom", "zoom"], ["Send back", "back"], ["Close", "close"], ["", "mouse"]];
+const iconOf = ([label, does]) => (does === WEB ? "web" : ICONS.find(([start]) => label.startsWith(start))[1]);
+// Those for what is selected stand out.
+const standsOut = ([, does, args]) => does === COPY || does === PASTE || does === WEB || Boolean(args?.preview || args?.download);
 
 const isFocused = ({ pane, terminal }) => { const f = focused(); return f?.pane === pane && (f.shown ?? f.terminal) === terminal; };
 
@@ -27,7 +34,8 @@ function items() {
   const text = selected(term);
   // Of any text: whether it names a file shows only when looked for.
   const url = webAddress(text);
-  const preview = url ? [["Preview", WEB, url]] : text ? [["Preview", TRANSFER, { terminal: target.terminal, preview: text }]] : [];
+  const preview = url ? [["Preview", WEB, url]] : text ? [["Preview", TRANSFER, { terminal: target.terminal, preview: text }],
+    ...(target.terminal?.includes("/") ? [["Download this file", TRANSFER, { terminal: target.terminal, download: text }]] : [])] : [];
   return [
     ...(reachable ? [...(term?.selection ? [["Copy", COPY]] : []), ...preview, ["Paste", PASTE], [null, LINE]] : text ? [...preview, [null, LINE]] : []),
     ...(target.terminal?.includes("/")
@@ -87,10 +95,11 @@ export default class TransferMenu extends View {
       .children(all.map((item, i) =>
         item[1] === LINE
           ? div().id(`line-${i}`).mx(7).my(4).h(1).bg(t.border)
-          : h_flex().id(`item-${i}`).h(31).px(8).items_center().rounded(7).cursor_pointer().text_color(t.foreground)
+          : h_flex().id(`item-${i}`).h(31).px(8).gap(9).items_center().rounded(7).cursor_pointer().text_color(t.foreground)
               .when(item === list[this.at], (el) => el.bg(t.selected))
               .hover((s) => s.bg(t.hover))
               .on_click((_e, cx) => this.choose(item, cx))
-              .child(item[0])));
+              .child(svg(`mods/file-transfer-menu/${iconOf(item)}.svg`).size(15).flex_none().text_color(standsOut(item) ? t.accent : t.muted))
+              .child(div().flex_1().min_w(0).truncate().child(item[0]))));
   }
 }

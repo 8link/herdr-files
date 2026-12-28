@@ -1,7 +1,7 @@
 // Sends files to, and downloads files from, the machine a terminal runs on.
 // For a terminal on this computer it shows this computer's files, with nothing to transfer.
 // Props (all optional): { terminal: "machine/t7", action: "send", folder: "/srv", preview: "src/a.js:12" }.
-// With `preview`, text that names a file, it only opens a preview of that file, in a small window.
+// With `preview` or `download`, text that names a file, it only does that with the file, in a small window.
 // Without a terminal it uses the focused one.
 
 import { View, div, svg } from "gpui-kit";
@@ -46,7 +46,7 @@ export default class FileTransfer extends View {
     this.error = null;
     this.local = null;        // our own picker for this computer, while it shows
     this.note = null;         // where the last files went
-    this.quick = null;        // { name, missing, from } while only previewing what was selected
+    this.quick = null;        // { name, missing, from } while only previewing or downloading what was selected
     if (checking()) return;
     this.handle.focus();
     // Tab moves the keyboard to the next field unless something further in has its own use for it.
@@ -68,7 +68,7 @@ export default class FileTransfer extends View {
       cx.notify();
     });
     const start = props()?.folder ?? panes().find((p) => p.terminal === terminal)?.cwd ?? terminals().find((t) => t.address === terminal)?.cwd ?? null;
-    if (terminal && props()?.preview) return this.previewSelected(props().preview, start, cx);
+    if (terminal && (props()?.preview || props()?.download)) return this.useSelected(props().preview ?? props().download, Boolean(props().download), start, cx);
     cx.spawn(async (cx) => { await sweep(this.host(cx)).catch(() => {}); });
     cx.spawn(async (cx) => {
       let moved = false;
@@ -236,6 +236,7 @@ export default class FileTransfer extends View {
     const folder = await listFolder(host, null, shared(LAST_FOLDER) ?? home()).catch(() => listFolder(host, null, home()));
     const picked = await new Promise((resolve) => {
       this.local = { kind, folder, chosen: new Set(), resolve };
+      this.settle(cx);
       cx.notify();
     });
     if (picked) setShared(LAST_FOLDER, this.local.folder.path);
@@ -296,6 +297,7 @@ export default class FileTransfer extends View {
   async ask(cx, text, options, input = null) {
     const answer = await new Promise((resolve) => {
       this.question = { text, options, input, answer: resolve };
+      this.settle(cx);
       cx.notify();
     });
     this.question = null;
@@ -389,10 +391,19 @@ export default class FileTransfer extends View {
     this.task(cx, "Preparing the preview…", (cx) => this.showPreview(entry.name, cx));
   }
 
-  // Previews the file that text selected in the terminal names, and closes. A folder opens as usual.
-  previewSelected(text, start, cx) {
+  // Herdr places a window by the size it had when last drawn, so one that has just grown
+  // from the small one is drawn once more, or it could reach out of the screen.
+  settle(cx) {
+    if (this.quick) cx.spawn(async (cx) => {
+      for (let i = 0; i < 2; i++) { await cx.sleep(40); cx.notify(); }
+    });
+  }
+
+  // Previews or downloads the file that text selected in the terminal names, and closes.
+  // A folder to preview opens as usual.
+  useSelected(text, download, start, cx) {
     const paths = pathsIn(text, this.windows);
-    const quick = this.quick = { name: paths[0] ?? text.slice(0, 200), missing: false, from: start };
+    const quick = this.quick = { name: paths[0] ?? text.slice(0, 200), missing: false, from: start, download };
     this.busy = "Looking for the file…";
     cx.spawn(async (cx) => {
       try {
@@ -402,7 +413,17 @@ export default class FileTransfer extends View {
         const found = await firstPath(host, this.on, paths.flatMap((p) => folders.map((folder) => folder ? addressPath(p, folder, this.windows) : p.replace(/^~[\\/]+/, "")).filter(Boolean)));
         if (found?.kind === "other") throw new Error("This is neither a file nor a folder.");
         if (found && this.on) this.machine = await findMachine(host, this.on);
-        if (found?.kind === "folder") {
+        if (found && download) {
+          const name = quick.name = baseName(found.path, this.windows), parent = parentOf(found.path, this.windows);
+          if (!name || parent === null) throw new Error("This is the whole disk. Select a file or folder.");
+          // Shown behind a question.
+          this.folder = await listFolder(host, this.on, parent).catch(() => ({ path: parent, entries: [], limited: false }));
+          if (!this.folder.entries.some((e) => e.name === name)) this.folder.entries.push({ kind: found.kind === "folder" ? "d" : "f", name, size: null, modified: null });
+          const done = await this.save([name], cx);
+          // null: they changed their mind.
+          if (done || done === null || quick.stopped) return closeOverlay(props().overlay);
+          this.error ??= this.rows[0]?.error ?? "This file could not be downloaded.";
+        } else if (found?.kind === "folder") {
           this.folder = await listFolder(host, this.on, found.path);
           this.quick = null;
         } else if (found) {
@@ -453,25 +474,32 @@ export default class FileTransfer extends View {
   }
 
   download(cx, names = [...this.selected]) {
-    this.task(cx, "Choose a folder…", async (cx) => {
-      const host = this.host(cx), from = this.folder.path;
-      const folders = new Set(names.filter((name) => this.isFolder(name)));
-      // Of folders the size is not known.
-      const sizes = new Map(this.folder.entries.filter((e) => e.kind === "f").map((e) => [e.name, e.size]));
-      const checkNames = (windows) => {
-        for (const name of names) {
-          const bad = badLocalName(name, windows);
-          if (bad) throw new Error(`${name}: ${bad}`);
-        }
-      };
-      checkNames(host.windows);
-      const folder = await this.pick("folder", cx);
-      // From WSL too, a Windows drive holds only names Windows can use.
-      if (folder && !host.windows && await onWindowsDisk(host, folder)) checkNames(true);
-      if (folder) await this.copy("download", folder, names.map((name) => ({ name, from: joinPath(from, name, false), to: joinPath(folder, name, host.windows), folder: folders.has(name), size: sizes.get(name) })), cx);
-    });
+    this.task(cx, "Choose a folder…", (cx) => this.save(names, cx));
   }
 
+  // Asks where to, and copies there. Resolves with whether all went well, or null if they cancelled.
+  async save(names, cx) {
+    this.busy = "Choose a folder…";
+    cx.notify();
+    const host = this.host(cx), from = this.folder.path;
+    const folders = new Set(names.filter((name) => this.isFolder(name)));
+    // Of folders the size is not known.
+    const sizes = new Map(this.folder.entries.filter((e) => e.kind === "f").map((e) => [e.name, e.size]));
+    const checkNames = (windows) => {
+      for (const name of names) {
+        const bad = badLocalName(name, windows);
+        if (bad) throw new Error(`${name}: ${bad}`);
+      }
+    };
+    checkNames(host.windows);
+    const folder = await this.pick("folder", cx);
+    // From WSL too, a Windows drive holds only names Windows can use.
+    if (folder && !host.windows && await onWindowsDisk(host, folder)) checkNames(true);
+    if (!folder) return null;
+    return this.copy("download", folder, names.map((name) => ({ name, from: joinPath(from, name, false), to: joinPath(folder, name, host.windows), folder: folders.has(name), size: sizes.get(name) })), cx);
+  }
+
+  // Resolves like `save`.
   async copy(direction, folder, files, cx) {
     const host = this.host(cx);
     this.busy = "Checking…";
@@ -485,14 +513,14 @@ export default class FileTransfer extends View {
       const replace = folders === clashes.length ? "Merge" : folders ? "Replace and merge" : "Replace";
       const answer = await this.ask(cx, `Already there: ${shorten(clashes.map((f) => f.name))}${folders && alike ? ". Merging replaces files of the same name and keeps the others." : ""}`,
         [["ft-cancel", "Cancel", false], ["ft-skip", "Skip", "skip"], ["ft-both", "Keep both", "both", !alike], ...(alike ? [["ft-replace", replace, "replace", true]] : [])]);
-      if (!answer) return;
+      if (!answer) return null;
       if (answer === "skip") files = files.filter((f) => !existing.has(f.to));
       if (answer === "both") {
         const free = await freePaths(host, direction === "send" ? this.on : null, clashes);
         files = files.map((f) => (existing.has(f.to) ? { ...f, to: free[clashes.indexOf(f)] } : f));
         existing.clear();
       }
-      if (!files.length) return;
+      if (!files.length) return null;
     }
     const results = await this.run(direction, allowReplacing(files, existing), cx);
     const verb = direction === "send" ? "Sent" : "Downloaded";
@@ -506,6 +534,7 @@ export default class FileTransfer extends View {
       this.folder = await listFolder(host, this.on, this.folder.path);
       this.selected.clear();
     }
+    return ok === results.length && warned < 0;
   }
 
   // Copies the files, showing them and their progress.
@@ -667,8 +696,9 @@ export default class FileTransfer extends View {
     const label = { waiting: "waiting", packing: "packing…", unpacking: "unpacking…", done: "done", failed: "failed" };
     const progress = this.job ? this.progress() : null;
 
-    if (this.quick) {
-      const { name, missing, from } = this.quick, width = Math.min(420, size.width);
+    // Our own list of folders and questions need the whole window.
+    if (this.quick && !local && !question) {
+      const { name, missing, from, download } = this.quick, width = Math.min(420, size.width);
       return v_flex().id("file-transfer-preview").track_focus(this.handle).w(width).flex_none().p(16).gap(10).bg(t.popover).text_size(13).text_color(t.foreground)
         .on_key_down((e, cx) => {
           if (e.key !== "escape" && !(e.key === "enter" && !this.busy && !this.job)) return;
@@ -677,7 +707,7 @@ export default class FileTransfer extends View {
         })
         .child(h_flex().items_center().gap(8)
           .child(div().flex_1().min_w(0).text_size(15).font_semibold().when(missing || Boolean(this.error), (el) => el.text_color(t.ansi1))
-            .child(missing ? "File not found" : this.error ? "No preview" : "Preview"))
+            .child(missing ? "File not found" : this.error ? (download ? "Not downloaded" : "No preview") : download ? "Download" : "Preview"))
           .child(button("ft-close", this.job ? "Stop" : "Close", true, false, (cx) => this.leave(cx))))
         .child(div().w(width - 32).truncate().text_ellipsis_start().font_family(MONO).text_size(12).child(name))
         .when(missing, (el) => el.child(div().text_color(t.muted).child(`There is no such file on ${this.on ?? "this computer"}${from ? `, looking from ${from}` : ""}.`)))

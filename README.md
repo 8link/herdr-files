@@ -60,6 +60,8 @@ are replaced, others stay. The sorting and window size are remembered.
 **Preview** shows when text is selected too. Select a path in the output, such as `src/app.js:120` from an AI agent, right-click it and choose
 Preview: the file opens on your computer. If there is no such file, a small window says **File not found** and closes by itself.
 
+**Download this file**, below it, saves the file or folder on your computer instead: choose where to, and the window closes when it is done.
+
 - Paths are looked for from the terminal's folder, then from the top of its git repository.
 - Quotes, brackets and line numbers around the path don't matter, nor does a path broken over two rows.
 - If the path is a folder, the files window opens there.
