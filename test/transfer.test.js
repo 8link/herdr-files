@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
 import { join } from "node:path";
-import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, guestPaths, onWindowsDisk, rename, remove, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, openPreviews, dropPreview, addressPath, projectFolder, whatIs, suggest, sortEntries, sizeText, dateText, transfer, cancel, abandon } from "../mods/file-transfer/transfer.js";
+import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, guestPaths, onWindowsDisk, rename, remove, makeFolder, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, openPreviews, dropPreview, addressPath, projectFolder, whatIs, suggest, sortEntries, sizeText, dateText, transfer, cancel, abandon } from "../mods/file-transfer/transfer.js";
 
 const ON = "box";
 let root, sshd, port, machine, host, slow = false, started = [];
@@ -228,6 +228,15 @@ for (const perl of [false, true]) test(`renames files, folders and links, never 
   await assert.rejects(rename(h, ON, d, "dir2", "keep"), /already exists/);
   for (const bad of ["", ".", "..", "a/b"]) await assert.rejects(rename(h, ON, d, "keep", bad), /invalid/);
   assert.deepEqual(fs.readdirSync(d).sort(), ["dir2", "it's ż", "keep", "link2"]);
+});
+
+test("makes folders, never over something else", async () => {
+  const d = folder("make");
+  await makeFolder(host, ON, d, "-a it's ż");
+  assert.ok(fs.statSync(join(d, "-a it's ż")).isDirectory());
+  fs.symlinkSync("/nowhere", join(d, "dead"));
+  for (const n of ["-a it's ż", "dead"]) await assert.rejects(makeFolder(host, ON, d, n), /already taken/);
+  for (const n of ["", "a/b", ".."]) await assert.rejects(makeFolder(host, ON, d, n), /invalid/);
 });
 
 test("deletes only what it is given; of links only the link", async () => {

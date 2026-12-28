@@ -6,7 +6,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exec, hc, panes, spaces, terminals, focused, pickFiles, pickFolder, props, closeOverlay, theme, window, settings, home, shared, setShared, notify, checking } from "herdr";
-import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, baseName, joinPath, badLocalName, guestPaths, onWindowsDisk, rename, remove, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, openPreviews, dropPreview, addressPath, nameStart, parentOf, projectFolder, copyHere, unquoted, whatIs, suggest, sortEntries, sizeText, dateText, LIST_LIMIT } from "./transfer.js";
+import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, baseName, joinPath, badLocalName, guestPaths, onWindowsDisk, rename, remove, makeFolder, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, openPreviews, dropPreview, addressPath, nameStart, parentOf, projectFolder, copyHere, unquoted, whatIs, suggest, sortEntries, sizeText, dateText, LIST_LIMIT } from "./transfer.js";
 
 const message = (e) => String(e?.message ?? e);
 const LAST_FOLDER = "file-transfer.folder", SORT = "file-transfer.sort";
@@ -19,6 +19,7 @@ const fitting = (size) => {
   const fit = (side) => Math.round(Math.min(Math.max(LEAST[side], Number(size?.[side]) || START_SIZE[side]), view[side] / zoom() - 24));
   return { width: fit("width"), height: fit("height") };
 };
+const MONO = "Geist Mono";
 const MENU_WIDTH = 190, MENU_ROW = 30, SUGGESTIONS = 8;
 // Where the address bar ends, from the top of the window.
 const ADDRESS_END = 92;
@@ -300,12 +301,15 @@ export default class FileTransfer extends View {
     for (const name of this.selected) if (!files.has(name)) this.selected.delete(name);
   }
 
-  // The right-click menu. On a selected file it is about all the selected ones.
+  // The right-click menu. On a selected file it is about all the selected ones; beside the files, on none.
   menuItems(entry) {
+    const create = ["new-folder", "New folder…", (cx) => this.newFolder(cx)];
+    if (!entry) return [create];
     if (entry.kind === "d") return [
       ["open", "Open", (cx) => this.toggle(entry, cx)],
       ["copy", "Copy path", (cx) => this.copyPaths([entry.name], cx)],
       ["rename", "Rename…", (cx) => this.rename(entry, cx)],
+      create,
       ["delete", "Delete…", (cx) => this.remove([entry.name], true, cx)],
     ];
     const names = this.selected.has(entry.name) ? [...this.selected] : [entry.name], many = names.length > 1;
@@ -314,6 +318,7 @@ export default class FileTransfer extends View {
       ...(this.on ? [["download", many ? `Download ${plural(names.length)}…` : "Download…", (cx) => this.download(cx, names)]] : []),
       ["copy", many ? `Copy ${names.length} paths` : "Copy path", (cx) => this.copyPaths(names, cx)],
       ...(many ? [] : [["rename", "Rename…", (cx) => this.rename(entry, cx)]]),
+      create,
       ["delete", many ? `Delete ${plural(names.length)}…` : "Delete…", (cx) => this.remove(names, false, cx)],
     ];
   }
@@ -344,6 +349,21 @@ export default class FileTransfer extends View {
       if (!yes || name === entry.name) return;
       await rename(this.host(cx), this.on, this.folder.path, entry.name, name);
       await this.relist(cx);
+    });
+  }
+
+  // In the folder shown.
+  newFolder(cx) {
+    this.task(cx, "Making the folder…", async (cx) => {
+      const input = InputState.new({ placeholder: "Folder name" });
+      input.on("submit", () => this.question?.answer(true));
+      input.focus();
+      const yes = await this.ask(cx, `New folder in ${this.folder.path}`, [["ft-cancel", "Cancel", false], ["ft-yes", "Create", true, true]], input);
+      const name = input.value();
+      if (!yes || !name) return;
+      await makeFolder(this.host(cx), this.on, this.folder.path, name);
+      await this.relist(cx);
+      this.note = `Created ${name}`;
     });
   }
 
@@ -540,11 +560,14 @@ export default class FileTransfer extends View {
     const go = (path, cx) => (local ? this.openLocal(path, cx) : this.open(path, cx));
     const usable = (e) => e.kind === "d" || (e.kind === "f" && local?.kind !== "folder");
 
+    // In the usual font a 1 is narrower than other digits, so columns of numbers would be ragged.
+    const figures = (width, text) => h_flex().w(width).flex_none().justify_end().whitespace_nowrap().font_family(MONO).text_size(11.5).text_color(t.muted).child(text);
+
     const entry = (e) => {
       const on = selected.has(e.name);
       return h_flex().id(`entry-${e.name}`).h(28).flex_none().px(8).gap(8).items_center().rounded(7)
         .when(on, (el) => el.bg(t.selected))
-        .when(this.menu?.entry.name === e.name, (el) => el.bg(t.hover))
+        .when(this.menu?.entry?.name === e.name, (el) => el.bg(t.hover))
         // The window's own handler, called next, knows where in it that is.
         .when(idle && !local && usable(e), (el) => el.on_mouse_down("right", () => { this.menu = { entry: e, x: 0, y: 0, at: -1 }; }))
         .when(!usable(e), (el) => el.opacity(0.45))
@@ -553,8 +576,9 @@ export default class FileTransfer extends View {
         .child(div().w(14).flex_none().text_color(t.accent).child(on ? "✓" : ""))
         .child(svg(`mods/file-transfer/${e.kind === "d" ? "folder" : "file"}.svg`).size(16).flex_none().text_color(e.kind === "d" ? t.accent : t.muted))
         .child(div().flex_1().min_w(0).truncate().child(e.name))
-        .child(h_flex().w(64).flex_none().justify_end().text_size(12).text_color(t.muted).child(e.kind === "f" && e.size !== null ? sizeText(e.size) : ""))
-        .child(h_flex().w(116).flex_none().justify_end().text_size(12).text_color(t.muted).child(e.modified !== null ? dateText(e.modified) : ""));
+        // "B" gets the width of "KB", so that the units are below each other too.
+        .child(figures(72, e.kind === "f" && e.size !== null ? sizeText(e.size).replace(/ B$/, " B\u00a0") : ""))
+        .child(figures(118, e.modified !== null ? dateText(e.modified) : ""));
     };
 
     const sort = sorting();
@@ -624,6 +648,8 @@ export default class FileTransfer extends View {
         .when(!local, (el) => el.child(small("ft-previews", "Previews folder", false, (cx) => this.previews(cx))))
         .child(small("ft-order", sort.descending ? "↓ Descending" : "↑ Ascending", false, (cx) => sortBy({ descending: !sort.descending }, cx))))
       .child(hold(v_flex().id("ft-list")).flex_1().min_h(0).p(6).rounded(9).border_1().border_color(t.border).bg(t.background).overflow_y_scrollbar()
+        // After an entry's own handler, so only where there is none.
+        .when(idle && !local, (el) => el.on_mouse_down("right", () => { this.menu ??= { entry: null, x: 0, y: 0, at: -1 }; }))
         .when(parent !== null, (el) => el.child(h_flex().id("ft-parent").h(28).flex_none().px(8).gap(8).items_center().rounded(7)
           .accessibility_label("Parent folder").cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => go(parent, cx))
           .child(div().w(14).flex_none())

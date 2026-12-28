@@ -391,6 +391,18 @@ if ([IO.Directory]::Exists($a)) { Rename-Item -LiteralPath $a -NewName ${quote(t
   await finish(host, on, joinPath(folder, from, false), joinPath(folder, to, false), false, "Cannot rename");
 }
 
+/** Makes a folder in a folder on a machine. */
+export async function makeFolder(host, on, folder, name) {
+  const windows = onWindows(host, on), bad = badLocalName(name, windows);
+  if (bad) throw new Error(`${name || "No name"}: ${bad}`);
+  const path = joinPath(folder, name, windows);
+  const r = windows
+    ? await tryPowershell(host, `$p = ${quote(path)}; if ([IO.Directory]::Exists($p) -or [IO.File]::Exists($p)) { exit ${EXISTS} }; [void][IO.Directory]::CreateDirectory($p)`)
+    : await sh(host, on, `if [ -e "$1" ] || [ -L "$1" ]; then exit ${EXISTS}; fi; mkdir -- "$1"`, [path]);
+  if (r.code === EXISTS) throw new Error(`${name}: this name is already taken`);
+  check(r, "Cannot make this folder");
+}
+
 /** Deletes files, or one folder with all that is in it, on a machine. Of a link, only the link. */
 export async function remove(host, on, paths, isFolder) {
   if (onWindows(host, on)) {

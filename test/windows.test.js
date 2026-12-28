@@ -6,7 +6,7 @@ import { execFile, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import { join } from "node:path";
-import { listFolder, whatIs, suggest, rename, remove, looksLikeText, copyHere, addressPath, parentOf, nameStart } from "../mods/file-transfer/transfer.js";
+import { listFolder, whatIs, suggest, rename, remove, makeFolder, looksLikeText, copyHere, addressPath, parentOf, nameStart } from "../mods/file-transfer/transfer.js";
 
 const skip = spawnSync("pwsh", ["-v"]).status !== 0 && "no pwsh";
 const root = fs.mkdtempSync(join(os.tmpdir(), "hf-win-"));
@@ -54,6 +54,9 @@ test("renames, copies and deletes", { skip }, async () => {
   await assert.rejects(rename(host, null, d, "c.txt", "b.txt"), /a file with this name/);
   await assert.rejects(rename(host, null, d, "c.txt", "keep"), /a folder with this name/);
   await assert.rejects(rename(host, null, d, "c.txt", "con"), /Windows/);
+  await makeFolder(host, null, d, "new [1] it's");
+  await assert.rejects(makeFolder(host, null, d, "c.txt"), /already taken/);
+  await remove(host, null, [join(d, "new [1] it's")], true);
   await copyHere(host, join(d, "c.txt"), join(d, "copy"));
   assert.equal(fs.readFileSync(join(d, "copy"), "utf8"), "a it's.txt");
   fs.writeFileSync(join(d, "bin"), "a\0b");

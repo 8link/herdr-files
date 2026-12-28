@@ -7,7 +7,7 @@ The window opens in the terminal's folder. For a terminal on your own computer i
 
 - Send and download files, with progress.
 - Preview a remote file in your own apps.
-- Rename and delete files and folders, or copy their paths.
+- Rename and delete files and folders, make new folders, or copy paths.
 - Type or paste a path to go straight to a folder or file.
 - Sort by name, date or size.
 
@@ -62,8 +62,9 @@ If a file already exists, you are asked whether to replace or skip it. The sorti
 - **Copy path** copies the full path on the server.
 - **Rename** never replaces another file.
 - **Delete** asks first. There is no trash on the server, so it can't be undone.
+- **New folder** makes a folder in the one shown. Right-clicking an empty place in the list offers it too.
 
-Folders have Open, Copy path, Rename and Delete. With several files selected, Download, Copy paths and Delete work on all of them.
+Folders have Open, Copy path, Rename, New folder and Delete. With several files selected, Download, Copy paths and Delete work on all of them.
 
 ### Files on this computer
 
