@@ -49,7 +49,7 @@ export function diskButton({ disk, on }, label) {
   const t = theme(), low = disk && isLow(disk);
   const where = `Disk space on ${on ?? "this computer"}`;
   return h_flex().id("herdr-files-disk").h(28).px(9).gap(6).flex_none().items_center().rounded(7)
-    .accessibility_label("Disk space").tooltip(disk ? `${where}: ${sizeText(disk.free)} free of ${sizeText(disk.total)}` : "Disk space")
+    .accessibility_label("Disk space").tooltip(disk ? `${where}: ${sizeText(disk.total - disk.free)} used, ${sizeText(disk.free)} free` : "Disk space")
     .text_size(12.5).text_color(low ? t.ansi1 : t.muted).hover((s) => s.bg(t.hover))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_click(() => openOverlay({ mod: "herdr-files-disk", kind: "window" }))

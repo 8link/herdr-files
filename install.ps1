@@ -6,13 +6,14 @@
 # Adds the mods, Transfer and Disk buttons next to Files, and the right-click items.
 # Works on copies of your layout and tab bar; the originals stay as they are.
 # From a checkout, .\install.ps1 installs the files beside it. Run again to update.
+# With -Update it stops when the newest version is already there: the Update button runs that.
 # HERDR_FILES_REPO and HERDR_FILES_REF pick another repository, or a branch, tag or commit.
 # For Windows PowerShell 5.1 and PowerShell 7. ASCII only: 5.1 misreads anything else.
-param([switch]$Uninstall)
+param([switch]$Uninstall, [switch]$Update)
 
 # Its own scope: under `irm | iex` it would otherwise set the caller's variables.
 & {
-param([bool]$Uninstall, [string]$Here)
+param([bool]$Uninstall, [bool]$Update, [string]$Here)
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
@@ -91,7 +92,20 @@ function Copy-DiskFiles($from) {
     foreach ($file in "disk.js", "disk-button.js") { Copy-Item -LiteralPath (Join-Path $from "mods\herdr-files-disk\$file") -Destination (Join-Path $mods $bar) -Force }
 }
 
-function Install-Files($from) {
+# A commit as people know it.
+function Short($version) { if ($version) { $version.Substring(0, 7) } else { "an older version" } }
+
+# $version: the commit these files are from, or "" if not known.
+function Install-Files($from, $version) {
+    $versionFile = Join-Path $mods "file-transfer\version"
+    $old = if (Test-Path -LiteralPath $versionFile) { (Read-Text $versionFile).Trim() } else { "" }
+    if ($Update -and $version) {
+        if ($old -ceq $version) {
+            Write-Host "No update: you already have the newest version ($(Short $version))."
+            return
+        }
+        Write-Host "Updating from $(Short $old) to $(Short $version)..."
+    }
     $layout = Get-Layout
     $new = if ($layout.EndsWith("-herdr-files")) { $layout } else { "$layout-herdr-files" }
     $barFile = Join-Path $mods "$bar\main.js"
@@ -104,7 +118,9 @@ function Install-Files($from) {
         Fail "$layoutFile exists but is not from this installer (or a run was interrupted). Rename or delete it, then run this again"
     }
 
-    foreach ($name in "file-transfer", "file-transfer-menu", "herdr-files-disk") {
+    # Written again at the end, so that a run cut short is not taken for a finished one.
+    if ($old) { Remove-Item -LiteralPath $versionFile -Force }
+    foreach ($name in "file-transfer", "file-transfer-menu", "herdr-files-disk", "herdr-files-update") {
         $to = Join-Path $mods $name
         New-Item -ItemType Directory -Force $to | Out-Null
         Get-ChildItem -LiteralPath (Join-Path $from "mods\$name") -File | Copy-Item -Destination $to -Force
@@ -163,8 +179,13 @@ function Install-Files($from) {
         $check = Herdr @("check", (Join-Path $mods $bar))
         if (-not $check.Ok) { Fail "the tab bar copy does not load; switch back to layout $layout in Settings. $($check.Error)" }
     }
-    $r = Switch-To $new
-    if (-not $r.Ok) { Fail "cannot switch to layout $new; pick it in Settings" }
+    # Not when it is on already: that would close open windows, such as the one of the Update button.
+    if ($layout -cne $new) {
+        $r = Switch-To $new
+        if (-not $r.Ok) { Fail "cannot switch to layout $new; pick it in Settings" }
+    }
+    if ($version) { [IO.File]::WriteAllText($versionFile, "$version`n", $utf8) }
+    if ($Update) { Write-Host "Updated to $(Short $version)."; return }
     Write-Host "Done. Layout `"$new`" is on. Click a terminal, then Transfer or Disk."
 }
 
@@ -183,13 +204,13 @@ function Uninstall-Files {
         Get-ChildItem -LiteralPath $layouts -Filter "*-herdr-files.json" -File | Where-Object { Has-Text $_.FullName '"file-transfer-menu"' } | Remove-Item -Force
         # A layout of your own that uses the mods would break without them.
         foreach ($file in Get-ChildItem -LiteralPath $layouts -Filter "*.json" -File) {
-            if ((Read-Text $file.FullName) -cmatch '"(file-transfer|file-transfer-menu|herdr-files-disk|sheet-tabs-herdr-files)"') {
+            if ((Read-Text $file.FullName) -cmatch '"(file-transfer|file-transfer-menu|herdr-files-disk|herdr-files-update|sheet-tabs-herdr-files)"') {
                 Fail "$($file.FullName) uses these mods, so they were kept. Change it, then run this again"
             }
         }
     }
     if (Has-Text (Join-Path $mods "$bar\main.js") 'mod: "file-transfer"') { Remove-Item -LiteralPath (Join-Path $mods $bar) -Recurse -Force }
-    foreach ($name in "file-transfer", "file-transfer-menu", "herdr-files-disk") {
+    foreach ($name in "file-transfer", "file-transfer-menu", "herdr-files-disk", "herdr-files-update") {
         $folder = Join-Path $mods $name
         if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
     }
@@ -211,7 +232,7 @@ $layouts = Join-Path $root "layouts"
 if (-not (Test-Path -LiteralPath $mods)) { Fail "no Herdr app folder at $root. Open Herdr once, then run this again" }
 
 if ($Uninstall) { Uninstall-Files; return }
-if ($Here -and (Test-Path -LiteralPath (Join-Path $Here "mods\file-transfer\main.js"))) { Install-Files $Here; return }
+if ($Here -and (Test-Path -LiteralPath (Join-Path $Here "mods\file-transfer\main.js"))) { Install-Files $Here ""; return }
 
 $repo = if ($env:HERDR_FILES_REPO) { $env:HERDR_FILES_REPO } else { "8link/herdr-files" }
 $ref = if ($env:HERDR_FILES_REF) { $env:HERDR_FILES_REF } else { "main" }
@@ -223,11 +244,15 @@ try {
     Write-Host "Downloading $repo ($ref)..."
     try { Invoke-WebRequest -UseBasicParsing "https://codeload.github.com/$repo/zip/$ref" -OutFile "$tmp\files.zip" }
     catch { Fail "cannot download $repo ($ref): $($_.Exception.Message)" }
+    # GitHub puts the commit into the archive, as the comment a .zip ends with.
+    $bytes = [IO.File]::ReadAllBytes((Join-Path $tmp "files.zip"))
+    $version = if ($bytes.Length -gt 40) { [Text.Encoding]::ASCII.GetString($bytes, $bytes.Length - 40, 40) } else { "" }
+    if ($version -cnotmatch '^[0-9a-f]{40}$') { $version = "" }
     Expand-Archive -LiteralPath "$tmp\files.zip" -DestinationPath "$tmp\files"
     $from = Get-ChildItem -LiteralPath "$tmp\files" -Directory | Select-Object -First 1
     if (-not $from -or -not (Test-Path -LiteralPath (Join-Path $from.FullName "install\tab-bar.json"))) { Fail "the download is not complete; try again" }
-    Install-Files $from.FullName
+    Install-Files $from.FullName $version
 } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
-} -Uninstall $Uninstall.IsPresent -Here $PSScriptRoot
+} -Uninstall $Uninstall.IsPresent -Update $Update.IsPresent -Here $PSScriptRoot

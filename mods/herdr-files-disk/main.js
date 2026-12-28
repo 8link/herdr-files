@@ -77,7 +77,7 @@ export default class DiskSpace extends View {
   render(_cx) {
     const t = theme(), { place, chosen, inner } = this, zoom = Number(settings()?.zoom) || 1;
     const view = globalThis.window.viewport_size();
-    const width = Math.min(600, view.width / zoom - 24), height = Math.min(600, view.height / zoom - 24);
+    const width = Math.min(600, view.width / zoom - 24), height = Math.min(680, view.height / zoom - 24);
     const windows = !place?.on && diskHost().windows;
     const hold = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
     const button = (id, label, enabled, primary, onClick) =>
@@ -109,16 +109,21 @@ export default class DiskSpace extends View {
       .child(h_flex().flex_none().items_center().gap(8)
         .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(`Disk space on ${place?.on ?? "this computer"}`))
         .child(button("disk-close", "Close", true, false, () => closeOverlay(props().overlay))))
-      .child(hold(v_flex().id("disk-places")).flex_none().h(Math.min(166, 14 + 30 * ((this.disks?.length ?? 1) + (this.project !== null ? 1 : 0)))).p(6).rounded(9).border_1().border_color(t.border).bg(t.background).overflow_y_scrollbar()
+      .child(hold(v_flex().id("disk-places")).flex_none().h(Math.min(242, 14 + 66 * (this.disks?.length ?? 1) + (this.project !== null ? 30 : 0))).p(6).rounded(9).border_1().border_color(t.border).bg(t.background).overflow_y_scrollbar()
         .children((this.disks ?? []).map((d) => {
-          const low = isLow(d);
-          return line(`disk-of-${d.name}`, (cx) => this.choose(d.name, cx)).when(chosen === d.name && chosen !== this.project, (el) => el.bg(t.selected))
-            .child(icon("disk", low ? t.ansi1 : t.muted))
-            .child(div().flex_1().min_w(0).truncate().child(d.name === "/" ? "/  (whole system)" : d.name))
-            .child(bar(1 - d.free / d.total, low ? t.ansi1 : t.dim))
-            .child(h_flex().w(152).flex_none().justify_end().whitespace_nowrap().gap(4)
-              .child(div().font_medium().when(low, (el) => el.text_color(t.ansi1)).child(`${sizeText(d.free)} free`))
-              .child(div().text_color(t.muted).child(`of ${sizeText(d.total)}`)));
+          const low = isLow(d), used = d.total - d.free, room = width - 62, color = low ? t.ansi1 : t.accent;
+          const part = (dot, name, bytes) => h_flex().gap(6).items_center().child(div().size(8).flex_none().rounded(4).bg(dot))
+            .child(div().text_color(t.muted).child(name)).child(div().font_medium().child(sizeText(bytes))).child(div().text_color(t.muted).child(`${Math.round((100 * bytes) / d.total)}%`));
+          return v_flex().id(`disk-of-${d.name}`).h(66).flex_none().px(8).gap(6).justify_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover))
+            .on_click((_e, cx) => this.choose(d.name, cx)).when(chosen === d.name && chosen !== this.project, (el) => el.bg(t.selected))
+            .child(h_flex().gap(8).items_center()
+              .child(icon("disk", low ? t.ansi1 : t.muted))
+              .child(div().flex_1().min_w(0).truncate().child(d.name === "/" ? "/  (whole system)" : d.name))
+              .child(div().flex_none().text_size(12).text_color(t.muted).child(`${sizeText(d.total)} in all`)))
+            // Used from the left, free is the rest.
+            .child(h_flex().w(room).h(8).rounded(4).overflow_hidden().bg(t.ansi2)
+              .child(div().h(8).w(Math.max(used ? 2 : 0, (room * used) / d.total)).flex_none().bg(color)))
+            .child(h_flex().text_size(12).justify_between().child(part(color, "Used", used)).child(part(t.ansi2, "Free", d.free)));
         }))
         .when(!this.disks, (el) => el.child(div().p(8).text_color(t.dim).child(this.error ? "" : "Reading the disks…")))
         .when(this.project !== null, (el) => el.child(line("disk-workspace", (cx) => this.choose(this.project, cx)).when(chosen === this.project, (el) => el.bg(t.selected))
@@ -132,6 +137,7 @@ export default class DiskSpace extends View {
             : result ? `${shown ? sizeText(shown.size) : ""}${shown ? ", " : ""}calculated at ${time(result.at)}` : "Not calculated yet")))
         .child(button("disk-calculate", busy ? "Calculating…" : result ? "Calculate again" : "Calculate", !busy && chosen !== null, !result, (cx) => this.calculate(cx))))
       .child(hold(v_flex().id("disk-list")).flex_1().min_h(0).p(6).rounded(9).border_1().border_color(t.border).bg(t.background).overflow_y_scrollbar()
+        .when(Boolean(shown), (el) => el.child(h_flex().h(24).flex_none().px(8).items_center().justify_between().text_size(12).text_color(t.dim).child("Folder").child("Space it takes")))
         .when(Boolean(inner), (el) => el.child(line("disk-up", (cx) => { this.inner = inner.includes("/") ? inner.slice(0, inner.lastIndexOf("/")) : ""; cx.notify(); })
           .child(icon("folder")).child("..")))
         .children((shown?.folders ?? []).map((f) => line(`disk-in-${f.name}`, f.name.includes("\ufffd") ? null : (cx) => { this.inner = inner ? `${inner}/${f.name}` : f.name; cx.notify(); })

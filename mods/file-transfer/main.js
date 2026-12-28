@@ -5,7 +5,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { exec, hc, panes, spaces, terminals, focused, pickFiles, pickFolder, props, closeOverlay, theme, window, settings, home, shared, setShared, notify, checking } from "herdr";
+import { exec, hc, panes, spaces, terminals, focused, pickFiles, pickFolder, props, closeOverlay, openOverlay, theme, window, settings, home, shared, setShared, notify, checking } from "herdr";
 import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, freePaths, baseName, joinPath, badLocalName, guestPaths, onWindowsDisk, rename, remove, makeFolder, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, openPreviews, dropPreview, addressPath, nameStart, parentOf, projectFolder, copyHere, unquoted, whatIs, suggest, sortEntries, sizeText, dateText, LIST_LIMIT } from "./transfer.js";
 
 const message = (e) => String(e?.message ?? e);
@@ -661,6 +661,8 @@ export default class FileTransfer extends View {
       })
       .child(h_flex().flex_none().items_center().gap(8)
         .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(local ? `This computer: ${local.kind === "files" ? "choose what to send" : "choose where to save"}` : `Files on ${this.on ?? "this computer"}`))
+        // Not while something runs: an update loads this window anew.
+        .child(button("ft-update", "Update", !this.busy && !this.job && !question && !local, false, () => openOverlay({ mod: "herdr-files-update", kind: "window", key: "herdr-files-update" })))
         .child(button("ft-close", "Close", true, false, (cx) => this.leave(cx))))
       .child(h_flex().flex_none().items_center().gap(8)
         .child(h_flex().flex_1().min_w(0).h(34).items_center().rounded(8).border_1().border_color(address ? t.accent : t.input).bg(t.background).overflow_hidden()

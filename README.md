@@ -30,7 +30,8 @@ curl -fsSL https://raw.githubusercontent.com/8link/herdr-files/main/install.sh |
 irm https://raw.githubusercontent.com/8link/herdr-files/main/install.ps1 | iex
 ```
 
-Run the same command again to update. To read the script first: [install.sh](install.sh), [install.ps1](install.ps1).
+**Update** in the Transfer window gets the newest version later: it shows the command it will run and then what the installer says.
+Or run the same command again. To read the script first: [install.sh](install.sh), [install.ps1](install.ps1).
 
 ## Use
 
@@ -46,6 +47,7 @@ Click a terminal, then **Transfer** in the tab bar. Or right-click the terminal 
 | Stop a copy | **Stop**. No half-copied file is left under the real name. |
 | Sort | **Name**, **Date** or **Size**; **Ascending** switches the order. |
 | Move the window | Drag its background. |
+| Update | **Update**. If there is nothing newer, it says so and changes nothing. |
 | Resize the window | Drag its right or bottom edge, or the corner. |
 
 If something with the same name is already there, you choose: skip it, keep both, or replace it. Folders are merged: files with the same name
@@ -74,7 +76,7 @@ Folders have Open, Copy path, Rename, New folder and Delete. With several ticked
 
 The button next to Transfer shows how much is free on the disk of your workspace. It turns red when little is left. Click it to see:
 
-- all disks of the server, with free and total space,
+- all disks of the server, each with a bar: how much is used and how much is free,
 - which folders take the space, in this workspace or on a whole disk. Choose one and press **Calculate**. It only runs when you
   press it, as a big disk can take minutes, 10 at most. Then click folders to look inside.
 
@@ -138,6 +140,7 @@ Everything is in Herdr's own folder, `~/.config/herdr-app` (on Windows too):
 
 - `mods/file-transfer`: the window.
 - `mods/herdr-files-disk`: the disk space window.
+- `mods/herdr-files-update`: the update window.
 - `mods/file-transfer-menu`: the terminal's right-click menu with the two items added.
 - `mods/sheet-tabs-herdr-files`: a copy of Herdr's tab bar with the Transfer and Disk buttons.
 - `layouts/<your layout>-herdr-files.json`: a copy of your layout that uses these. It is switched on.
@@ -151,7 +154,7 @@ For only the window and the command palette entry, copy `mods/file-transfer` int
 
 ## Uninstall
 
-With the app open. This switches back to your own layout and removes the five items above.
+With the app open. This switches back to your own layout and removes the six items above.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/8link/herdr-files/main/install.sh | sh -s -- --uninstall

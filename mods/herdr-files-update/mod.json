@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Update herdr-files",
+  "overlay": { "kind": "window" },
+  "palette": [
+    { "title": "Update Transfer and Disk (herdr-files)", "command": "mod.open", "args": { "name": "herdr-files-update" }, "words": "upgrade new version herdr-files", "group": "Files" }
+  ]
+}

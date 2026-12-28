@@ -7,6 +7,7 @@
 # Adds the mods, Transfer and Disk buttons next to Files, and the right-click items.
 # Works on copies of your layout and tab bar; the originals stay as they are.
 # From a checkout, `sh install.sh` installs the files beside it. Run again to update.
+# With --update it stops when the newest version is already there: the Update button runs that.
 # HERDR_FILES_REPO and HERDR_FILES_REF pick another repository, or a branch, tag or commit.
 set -eu
 
@@ -37,6 +38,8 @@ find_files() {
   trap 'exit 1' HUP INT TERM
   echo "Downloading $repo ($ref)..."
   curl -fsSL "https://codeload.github.com/$repo/tar.gz/$ref" -o "$tmp/files.tar.gz" || fail "cannot download $repo ($ref)"
+  # GitHub puts the commit into the archive.
+  version=$(python3 -c 'import re,sys,tarfile; v = tarfile.open(sys.argv[1]).pax_headers.get("comment", ""); print(v if re.fullmatch("[0-9a-f]{40}", v) else "")' "$tmp/files.tar.gz") || fail "the download is damaged; try again"
   mkdir "$tmp/files"
   tar -xzf "$tmp/files.tar.gz" -C "$tmp/files" --strip-components 1 || fail "the download is damaged; try again"
   here=$tmp/files
@@ -61,11 +64,25 @@ if what == "patch":
 PY
 }
 
+# A commit as people know it.
+short() { if [ "$1" ]; then printf %.7s "$1"; else echo "an older version"; fi; }
+
 # The Disk button's own code, which the tab bar has to have beside it.
 disk_files() { cp "$here/mods/herdr-files-disk/disk.js" "$here/mods/herdr-files-disk/disk-button.js" "$home/mods/$bar/"; }
 
 install() {
+  version=
   find_files
+  old=$(cat "$home/mods/file-transfer/version" 2>/dev/null) || old=
+  if [ "$update" ] && [ "$version" ]; then
+    if [ "$old" = "$version" ]; then
+      echo "No update: you already have the newest version ($(short "$version"))."
+      return
+    fi
+    echo "Updating from $(short "$old") to $(short "$version")..."
+  fi
+  # Written again at the end, so that a run cut short is not taken for a finished one.
+  rm -f -- "$home/mods/file-transfer/version"
   layout=$(current_layout)
   case $layout in *-herdr-files) new=$layout ;; *) new=$layout-herdr-files ;; esac
   # Only ever change copies this script made.
@@ -76,7 +93,7 @@ install() {
     fail "$home/layouts/$new.json exists but is not from this installer (or a run was interrupted). Rename or delete it, then run this again"
   fi
 
-  for m in file-transfer file-transfer-menu herdr-files-disk; do
+  for m in file-transfer file-transfer-menu herdr-files-disk herdr-files-update; do
     mkdir -p "$home/mods/$m"
     cp "$here/mods/$m"/* "$home/mods/$m/"
     herdr check "$home/mods/$m" >/dev/null 2>&1 || fail "$m does not load; run: $app check $home/mods/$m"
@@ -141,7 +158,10 @@ save(layout_file, json.dumps(layout, indent=2, ensure_ascii=False) + "\n")
 if not found: print("Your layout does not use Herdr's standard tab bar, so there is no button. Use the right-click menu or the command palette.")
 PY
   [ -z "$button" ] || herdr check "$home/mods/$bar" >/dev/null 2>&1 || fail "the tab bar copy does not load; switch back to layout $layout in Settings"
-  switch_to "$new" || fail "cannot switch to layout $new; pick it in Settings"
+  # Not when it is on already: that would close open windows, such as the one of the Update button.
+  [ "$layout" = "$new" ] || switch_to "$new" || fail "cannot switch to layout $new; pick it in Settings"
+  [ -z "$version" ] || printf '%s\n' "$version" > "$home/mods/file-transfer/version"
+  [ -z "$update" ] || { echo "Updated to $(short "$version")."; return; }
   echo "Done. Layout \"$new\" is on. Click a terminal, then Transfer or Disk."
 }
 
@@ -158,12 +178,12 @@ uninstall() {
   done
   # A layout of your own that uses the mods would break without them.
   for f in "$home"/layouts/*.json; do
-    if [ -f "$f" ] && grep -Eq '"(file-transfer|file-transfer-menu|herdr-files-disk|sheet-tabs-herdr-files)"' "$f"; then
+    if [ -f "$f" ] && grep -Eq '"(file-transfer|file-transfer-menu|herdr-files-disk|herdr-files-update|sheet-tabs-herdr-files)"' "$f"; then
       fail "$f uses these mods, so they were kept. Change it, then run this again"
     fi
   done
   if [ -f "$home/mods/$bar/main.js" ] && grep -q 'mod: "file-transfer"' "$home/mods/$bar/main.js"; then rm -rf -- "$home/mods/$bar"; fi
-  rm -rf -- "$home/mods/file-transfer" "$home/mods/file-transfer-menu" "$home/mods/herdr-files-disk"
+  rm -rf -- "$home/mods/file-transfer" "$home/mods/file-transfer-menu" "$home/mods/herdr-files-disk" "$home/mods/herdr-files-update"
   echo "herdr-files is uninstalled. Layout \"$layout\" is on."
 }
 
@@ -181,10 +201,12 @@ main() {
   fi
   command -v python3 >/dev/null || fail "needs python3"
   [ -d "$home/mods" ] || fail "no Herdr app folder at $home. Open Herdr once, then run this again"
+  update=
   case ${1:-} in
     "") install ;;
+    --update) update=1; install ;;
     --uninstall) uninstall ;;
-    *) fail "unknown option $1 (there is only --uninstall)" ;;
+    *) fail "unknown option $1 (there are --update and --uninstall)" ;;
   esac
 }
 main "$@"
