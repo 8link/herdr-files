@@ -3,9 +3,10 @@
 Copy files between your computer and the SSH server your [Herdr](https://github.com/herdrdev/herdr-app) terminal is on.
 The window opens in the terminal's folder. For a terminal on your own computer it shows your own files.
 
-![The transfer window with two files selected](docs/screenshot.png)
+![The transfer window with two folders ticked](docs/screenshot.png)
 
-- Send and download files, with progress.
+- Send and download files and whole folders, with a progress bar.
+- See how full the server's disks are, and which folders take the space.
 - Preview a remote file in your own apps.
 - Rename and delete files and folders, make new folders, or copy paths.
 - Type or paste a path to go straight to a folder or file.
@@ -40,14 +41,15 @@ Click a terminal, then **Transfer** in the tab bar. Or right-click the terminal 
 | --- | --- |
 | Open a folder | Click it. `..` goes one folder up, **Home** to the workspace's project: where its first terminal is, or the top of that git repository. |
 | Go to a path | Click the address (or Ctrl+L), type or paste the path, press Enter. A file opens as a preview. |
-| Download | Click files to select them, then **Download**. |
-| Send | **Send files…**, or drop files on the window. |
+| Download | Tick files and folders, then **Download**. Or right-click one. |
+| Send | Drop files and folders on the window. Or **Send…** (Windows and macOS: **Send files…**, **Send folder…**). |
 | Stop a copy | **Stop**. No half-copied file is left under the real name. |
 | Sort | **Name**, **Date** or **Size**; **Ascending** switches the order. |
 | Move the window | Drag its background. |
 | Resize the window | Drag its right or bottom edge, or the corner. |
 
-If a file already exists, you are asked whether to replace or skip it. The sorting and window size are remembered.
+If something with the same name is already there, you choose: skip it, keep both, or replace it. Folders are merged: files with the same name
+are replaced, others stay. The sorting and window size are remembered.
 
 ### Right-click menu in the terminal
 
@@ -64,7 +66,19 @@ If a file already exists, you are asked whether to replace or skip it. The sorti
 - **Delete** asks first. There is no trash on the server, so it can't be undone.
 - **New folder** makes a folder in the one shown. Right-clicking an empty place in the list offers it too.
 
-Folders have Open, Copy path, Rename, New folder and Delete. With several files selected, Download, Copy paths and Delete work on all of them.
+Folders have Open, Copy path, Rename, New folder and Delete. With several ticked, Download, Copy paths and Delete work on all of them.
+
+### Disk space
+
+![The disk space window](docs/disk.png)
+
+The button next to Transfer shows how much is free on the disk of your workspace. It turns red when little is left. Click it to see:
+
+- all disks of the server, with free and total space,
+- which folders take the space, in this workspace or on a whole disk. Choose one and press **Calculate**. It only runs when you
+  press it, as a big disk can take minutes, 10 at most. Then click folders to look inside.
+
+**Show files** opens the folder in the Transfer window. Folders your user may not read are not counted.
 
 ### Files on this computer
 
@@ -123,8 +137,9 @@ Native Windows, Windows' WSL mode and macOS are written for but have not been tr
 Everything is in Herdr's own folder, `~/.config/herdr-app` (on Windows too):
 
 - `mods/file-transfer`: the window.
+- `mods/herdr-files-disk`: the disk space window.
 - `mods/file-transfer-menu`: the terminal's right-click menu with the two items added.
-- `mods/sheet-tabs-herdr-files`: a copy of Herdr's tab bar with the Transfer button.
+- `mods/sheet-tabs-herdr-files`: a copy of Herdr's tab bar with the Transfer and Disk buttons.
 - `layouts/<your layout>-herdr-files.json`: a copy of your layout that uses these. It is switched on.
 
 Your own layout is not changed; switch back to it in Settings at any time.
@@ -136,7 +151,7 @@ For only the window and the command palette entry, copy `mods/file-transfer` int
 
 ## Uninstall
 
-With the app open. This switches back to your own layout and removes the four items above.
+With the app open. This switches back to your own layout and removes the five items above.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/8link/herdr-files/main/install.sh | sh -s -- --uninstall
@@ -148,7 +163,9 @@ curl -fsSL https://raw.githubusercontent.com/8link/herdr-files/main/install.sh |
 
 ## Good to know
 
-- Folders can't be sent or downloaded. Pack them first, for example as a `.zip`.
+- A folder is packed with `tar`, copied as one file and unpacked. While that runs, the packed file needs free space on both sides.
+  Packing and unpacking may take 10 minutes each.
+- Links in a folder stay links. Windows may refuse some of them, and names it does not allow; you are told if something is missing.
 - A folder's first 1000 entries are shown.
 - Choosing Transfer files in the palette again closes its window and stops a running copy.
 - After you confirm Replace, the file there when the copy ends is replaced, even if another program changed it

@@ -1,0 +1,22 @@
+[
+  {
+    "old": "import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH,",
+    "new": "import { watchDisk, diskButton, DISK_WIDTH } from \"./disk-button.js\";\nimport { SIDEBAR, DEFAULT_SIDEBAR_WIDTH,"
+  },
+  {
+    "old": "    this.edges = { left: [], right: [] };\n  }\n\n  // The scroll",
+    "new": "    this.edges = { left: [], right: [] };\n    this.disk = watchDisk(cx);\n  }\n\n  // The scroll"
+  },
+  {
+    "old": "const panelWidths = 84 + ",
+    "new": "const panelWidths = DISK_WIDTH + 84 + "
+  },
+  {
+    "old": "\"changes\").length * 32 + 32;",
+    "new": "\"changes\").length * 32 + 64;"
+  },
+  {
+    "old": "        .when(panelIcons && enabled.includes(\"files\"), el =>",
+    "new": "        .when(panelIcons, el => el.child(diskButton(this.disk, panelLabels)))\n        .when(panelIcons && enabled.includes(\"files\"), el =>"
+  }
+]

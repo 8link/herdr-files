@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/8link/herdr-files/main/install.sh | sh
 #   curl -fsSL https://raw.githubusercontent.com/8link/herdr-files/main/install.sh | sh -s -- --uninstall
 #
-# Adds the mods, a Transfer button next to Files, and the right-click items.
+# Adds the mods, Transfer and Disk buttons next to Files, and the right-click items.
 # Works on copies of your layout and tab bar; the originals stay as they are.
 # From a checkout, `sh install.sh` installs the files beside it. Run again to update.
 # HERDR_FILES_REPO and HERDR_FILES_REF pick another repository, or a branch, tag or commit.
@@ -43,14 +43,14 @@ find_files() {
   [ -f "$here/mods/file-transfer/main.js" ] && [ -f "$here/install/tab-bar.json" ] || fail "the download is not complete; try again"
 }
 
-# tab_bar check|patch FILE: whether the button can be added to FILE; adds it.
+# tab_bar check|patch FILE BUTTON...: whether the buttons (files in install/) can be added to FILE; adds them.
 tab_bar() {
-  python3 - "$here/install/tab-bar.json" "$@" <<'PY'
+  python3 - "$here/install" "$@" <<'PY'
 import json, os, sys, tempfile
-changes, what, path = sys.argv[1:]
+folder, what, path, *buttons = sys.argv[1:]
 try: code = open(path, encoding="utf-8").read()
 except OSError: sys.exit(1)
-for change in json.load(open(changes, encoding="utf-8")):
+for change in [c for b in buttons for c in json.load(open(os.path.join(folder, b + ".json"), encoding="utf-8"))]:
     if code.count(change["old"]) != 1: sys.exit(1)
     code = code.replace(change["old"], change["new"])
 if what == "patch":
@@ -60,6 +60,9 @@ if what == "patch":
     os.replace(new, path)
 PY
 }
+
+# The Disk button's own code, which the tab bar has to have beside it.
+disk_files() { cp "$here/mods/herdr-files-disk/disk.js" "$here/mods/herdr-files-disk/disk-button.js" "$home/mods/$bar/"; }
 
 install() {
   find_files
@@ -73,21 +76,22 @@ install() {
     fail "$home/layouts/$new.json exists but is not from this installer (or a run was interrupted). Rename or delete it, then run this again"
   fi
 
-  for m in file-transfer file-transfer-menu; do
+  for m in file-transfer file-transfer-menu herdr-files-disk; do
     mkdir -p "$home/mods/$m"
     cp "$here/mods/$m"/* "$home/mods/$m/"
     herdr check "$home/mods/$m" >/dev/null 2>&1 || fail "$m does not load; run: $app check $home/mods/$m"
   done
 
-  # Checked before copying: a copy that cannot get the button is of no use.
+  # Checked before copying: a copy that cannot get the buttons is of no use.
   button=1
-  if [ ! -d "$home/mods/$bar" ] && ! tab_bar check "$home/mods/sheet-tabs/main.js"; then
+  if [ ! -d "$home/mods/$bar" ] && ! tab_bar check "$home/mods/sheet-tabs/main.js" tab-bar disk-button; then
     button=
-    echo "This Herdr version's tab bar is different, so there is no Transfer button. Use the right-click menu or the command palette."
+    echo "This Herdr version's tab bar is different, so there are no Transfer and Disk buttons. Use the right-click menu or the command palette."
   elif [ ! -d "$home/mods/$bar" ]; then
     herdr do mod.clone --name sheet-tabs --as "$bar" >/dev/null || fail "cannot copy Herdr's tab bar"
     wait_for "$home/mods/$bar/main.js"
-    tab_bar patch "$home/mods/$bar/main.js" || fail "cannot add the button; delete $home/mods/$bar, then run this again"
+    disk_files
+    tab_bar patch "$home/mods/$bar/main.js" tab-bar disk-button || fail "cannot add the buttons; delete $home/mods/$bar, then run this again"
   else
     # Copies made before the window could be resized give it a fixed size.
     python3 - "$home/mods/$bar/main.js" <<'PY' || fail "cannot update $home/mods/$bar/main.js"
@@ -101,6 +105,10 @@ if now != code:
     os.chmod(new, 0o644)
     os.replace(new, path)
 PY
+    disk_files
+    # Copies made before there was a Disk button.
+    grep -q 'disk-button.js' "$home/mods/$bar/main.js" || tab_bar patch "$home/mods/$bar/main.js" disk-button ||
+      echo "Your copy of the tab bar was changed, so there is no Disk button. To get it, uninstall and install again."
   fi
   if [ ! -f "$home/layouts/$new.json" ]; then
     herdr do layout.clone "$(python3 -c 'import json,sys; print(json.dumps({"name": sys.argv[1], "as": sys.argv[2]}))' "$layout" "$new")" >/dev/null || fail "cannot copy the layout $layout"
@@ -134,7 +142,7 @@ if not found: print("Your layout does not use Herdr's standard tab bar, so there
 PY
   [ -z "$button" ] || herdr check "$home/mods/$bar" >/dev/null 2>&1 || fail "the tab bar copy does not load; switch back to layout $layout in Settings"
   switch_to "$new" || fail "cannot switch to layout $new; pick it in Settings"
-  echo "Done. Layout \"$new\" is on. Click a terminal, then Transfer."
+  echo "Done. Layout \"$new\" is on. Click a terminal, then Transfer or Disk."
 }
 
 uninstall() {
@@ -150,12 +158,12 @@ uninstall() {
   done
   # A layout of your own that uses the mods would break without them.
   for f in "$home"/layouts/*.json; do
-    if [ -f "$f" ] && grep -Eq '"(file-transfer|file-transfer-menu|sheet-tabs-herdr-files)"' "$f"; then
+    if [ -f "$f" ] && grep -Eq '"(file-transfer|file-transfer-menu|herdr-files-disk|sheet-tabs-herdr-files)"' "$f"; then
       fail "$f uses these mods, so they were kept. Change it, then run this again"
     fi
   done
   if [ -f "$home/mods/$bar/main.js" ] && grep -q 'mod: "file-transfer"' "$home/mods/$bar/main.js"; then rm -rf -- "$home/mods/$bar"; fi
-  rm -rf -- "$home/mods/file-transfer" "$home/mods/file-transfer-menu"
+  rm -rf -- "$home/mods/file-transfer" "$home/mods/file-transfer-menu" "$home/mods/herdr-files-disk"
   echo "herdr-files is uninstalled. Layout \"$layout\" is on."
 }
 

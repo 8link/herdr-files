@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
 import { join } from "node:path";
-import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, guestPaths, onWindowsDisk, rename, remove, makeFolder, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, openPreviews, dropPreview, addressPath, projectFolder, whatIs, suggest, sortEntries, sizeText, dateText, transfer, cancel, abandon } from "../mods/file-transfer/transfer.js";
+import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, freePaths, guestPaths, onWindowsDisk, rename, remove, makeFolder, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, openPreviews, dropPreview, addressPath, projectFolder, whatIs, suggest, sortEntries, sizeText, dateText, transfer, cancel, abandon } from "../mods/file-transfer/transfer.js";
 
 const ON = "box";
 let root, sshd, port, machine, host, slow = false, started = [];
@@ -228,6 +228,47 @@ for (const perl of [false, true]) test(`renames files, folders and links, never 
   await assert.rejects(rename(h, ON, d, "dir2", "keep"), /already exists/);
   for (const bad of ["", ".", "..", "a/b"]) await assert.rejects(rename(h, ON, d, "keep", bad), /invalid/);
   assert.deepEqual(fs.readdirSync(d).sort(), ["dir2", "it's ż", "keep", "link2"]);
+});
+
+for (const direction of ["send", "download"]) test(`${direction}: whole folders, new, merged and beside`, async () => {
+  const a = folder(`tree-${direction}`), b = folder(`tree-to-${direction}`), src = join(a, "it's -ż [1]");
+  const temporary = () => fs.readdirSync("/var/tmp").filter((n) => n.startsWith("herdr-files.")), before = temporary();
+  fs.mkdirSync(join(src, "deep/empty"), { recursive: true });
+  for (const n of ["-a b", ".hidden", "deep/new\nline", "deep/ż"]) fs.writeFileSync(join(src, n), n);
+  fs.writeFileSync(join(src, "run"), "x", { mode: 0o755 });
+  fs.chmodSync(join(src, "run"), 0o4755);
+  fs.symlinkSync("../run", join(src, "deep/link"));
+  fs.symlinkSync("..", join(src, "deep/loop"));
+  const go = (to, replace, from = src) => transfer(host, machine, direction, [{ from, to, folder: true, replace }], {}, (_i, u) => states.push(u.state));
+  let states = [];
+  const to = join(b, "copy it's");
+  assert.deepEqual(await go(to, false), [{ ok: true }]);
+  assert.deepEqual([...new Set(states)], ["packing", "copying", "unpacking", "done"]);
+  assert.deepEqual(fs.readdirSync(to, { recursive: true }).sort(), fs.readdirSync(src, { recursive: true }).sort());
+  assert.equal(fs.readFileSync(join(to, "deep/ż"), "utf8"), "deep/ż");
+  assert.equal(fs.readlinkSync(join(to, "deep/link")), "../run");
+  assert.equal(fs.statSync(join(to, "run")).mode & 0o7777, 0o755, "runs, but is not setuid");
+  // Again: not over it, unless asked, and then what else is there stays.
+  fs.writeFileSync(join(to, "mine"), "mine");
+  fs.chmodSync(join(to, "mine"), 0o4755);
+  fs.writeFileSync(join(to, "-a b"), "old");
+  fs.chmodSync(to, 0o700);
+  assert.match((await go(to, false))[0].error, /already exists/);
+  assert.equal(fs.readFileSync(join(to, "-a b"), "utf8"), "old");
+  assert.deepEqual(await go(to, true), [{ ok: true }]);
+  assert.equal(fs.readFileSync(join(to, "-a b"), "utf8"), "-a b");
+  assert.deepEqual([fs.statSync(join(to, "mine")).mode & 0o7777, fs.statSync(to).mode & 0o777], [0o4755, 0o700]);
+  assert.equal((await go(join(b, "none"), false, join(a, "missing")))[0].ok, false);
+  assert.deepEqual(fs.readdirSync(b), ["copy it's"]);
+  assert.deepEqual(temporary(), before);
+});
+
+test("finds free names beside taken ones", async () => {
+  const d = folder("free");
+  for (const n of ["a.txt", "a (2).txt", "b.tar.gz", ".env"]) fs.writeFileSync(join(d, n), "");
+  fs.mkdirSync(join(d, "v1.2"));
+  const files = [["a.txt"], ["b.tar.gz"], [".env"], ["v1.2", true], ["A.txt"]].map(([n, folder]) => ({ to: join(d, n), folder }));
+  assert.deepEqual((await freePaths(host, ON, files)).map((p) => p.slice(d.length + 1)), ["a (3).txt", "b (2).tar.gz", ".env (2)", "v1.2 (2)", "A (2).txt"]);
 });
 
 test("makes folders, never over something else", async () => {

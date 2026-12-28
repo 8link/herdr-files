@@ -310,6 +310,23 @@ export function allowReplacing(files, existing) {
   });
 }
 
+/** A path beside each taken one that is free: "a (2).txt", "src (2)". `files`: [{ to, folder }]. */
+export async function freePaths(host, on, files) {
+  const windows = onWindows(host, on), used = new Set(), out = [];
+  for (const { to, folder } of files) {
+    const cut = nameStart(to, windows), name = to.slice(cut), dot = folder ? -1 : name.lastIndexOf(".");
+    // ".tar.gz" stays together.
+    const end = dot > 0 ? (/\.tar\.[^.]+$/.exec(name)?.index || dot) : name.length;
+    const tries = Array.from({ length: 98 }, (_x, i) => `${to.slice(0, cut)}${name.slice(0, end)} (${i + 2})${name.slice(end)}`);
+    const kinds = await whatExists(host, on, tries);
+    const free = tries.find((path, i) => kinds[i] === "none" && !used.has(path.toLowerCase()));
+    if (!free) throw new Error(`${name}: there are too many copies already`);
+    used.add(free.toLowerCase());
+    out.push(free);
+  }
+  return out;
+}
+
 // A new folder only this user can enter, inside `folder`.
 // (Windows: a name nobody can guess, with the access rules of `folder`, which
 // the finished file gets as well.)
@@ -330,7 +347,7 @@ async function privateFolder(host, on, folder) {
 // if the folder appears a moment later. So the rename names its exact target:
 // GNU `mv -T`, else perl's rename and link (macOS has perl). With neither (Alpine),
 // a plain `mv` after the checks has to do.
-async function finish(host, on, part, path, replace, what = "Cannot name the finished file") {
+async function finish(host, on, part, path, replace, what = "Cannot name the finished file", type = "File") {
   let r;
   if (!on && host.windows)
     r = await powershell(host, `$a = ${quote(part)}; $b = ${quote(path)}; if ([IO.Directory]::Exists($b)) { exit ${IS_FOLDER} }; ` +
@@ -340,7 +357,7 @@ async function finish(host, on, part, path, replace, what = "Cannot name the fin
           // put back either, it stays there: a folder that isn't empty is not removed.
           "try { [IO.File]::Replace($a, $b, $old) } catch { if (-not [IO.File]::Exists($b) -and [IO.File]::Exists($old)) { [IO.File]::Move($old, $b) }; throw }; " +
           "try { [IO.File]::SetAttributes($old, [IO.FileAttributes]::Normal); [IO.File]::Delete($old) } catch {} } else { [IO.File]::Move($a, $b) }"
-        : `if ([IO.File]::Exists($b)) { exit ${EXISTS} }; [IO.File]::Move($a, $b)`));
+        : `if ([IO.File]::Exists($b)) { exit ${EXISTS} }; [IO.${type}]::Move($a, $b)`));
   else r = await sh(host, on, `[ -d "$2" ] && exit ${IS_FOLDER}
 gnu=; mv --version 2>/dev/null | grep -q GNU && gnu=1
 if [ "$3" = 1 ]; then
@@ -556,6 +573,80 @@ export async function dropPreview(host, place) {
   } catch {}
 }
 
+// Folders travel as one packed file: quick with thousands of small files, links stay links, and
+// there is one progress to show. tar's messages are to be in English, and names read as UTF-8:
+// macOS' tar refuses others than plain ones without.
+const TAR = "LC_CTYPE=${LC_ALL:-${LC_CTYPE:-${LANG:-C}}}; LC_MESSAGES=C; unset LC_ALL LANGUAGE; case $LC_CTYPE in *[Uu][Tt][Ff]*) ;; *) LC_CTYPE=C.UTF-8; [ \"$(uname)\" != Darwin ] || LC_CTYPE=UTF-8 ;; esac; export LC_CTYPE LC_MESSAGES; COPYFILE_DISABLE=1; export COPYFILE_DISABLE\n";
+// Windows' own: Git's takes C: for a server name.
+const WINDOWS_TAR = "$tar = [IO.Path]::Combine([Environment]::SystemDirectory, 'tar.exe'); $utf8 = @('--options', 'hdrcharset=UTF-8'); if (-not [IO.File]::Exists($tar)) { $tar = 'tar'; $utf8 = @() }; ";
+// The most `exec` allows.
+const LONG = 600000;
+
+// tar goes on after what it cannot read or store, and says so at the end. That is worth a
+// warning, unless the rest may be missing too.
+function tarResult(r, what) {
+  const words = r.stderr.trim().split(/\r?\n/).filter(Boolean);
+  if (r.code === 0) return null;
+  if (r.code !== 9 || /no space|quota|truncated|unexpected|not recoverable|input\/output|damaged|corrupt/i.test(r.stderr)) throw new Error(words[0] || `${what} (exit ${r.code})`);
+  return words[0] ?? "some of it could not be copied";
+}
+
+/** Packs a folder into a file in a new private folder. Resolves with { folder, archive, warning }. */
+async function pack(host, on, from) {
+  if (onWindows(host, on)) {
+    const made = check(await tryPowershell(host, "$d = [IO.Path]::Combine([IO.Path]::GetTempPath(), 'herdr-files-' + [guid]::NewGuid().ToString('N')); [void][IO.Directory]::CreateDirectory($d); $d"), "Cannot make a temporary folder").stdout.trim();
+    if (!/[\\/]herdr-files-[0-9a-f]{32}$/.test(made)) throw new Error("Cannot make a temporary folder");
+    const packed = { folder: made, archive: joinPath(made, "folder.tar.gz", true), warning: null };
+    try {
+      packed.warning = tarResult(await powershell(host, `${WINDOWS_TAR}Set-Location -LiteralPath ${quote(from)}; & $tar -czf ${quote(packed.archive)} .; if ($LASTEXITCODE) { exit 9 }`, LONG), "Cannot pack this folder");
+    } catch (e) { await unpacked(host, on, made); throw e; }
+    return packed;
+  }
+  // Not /tmp, which is often in memory.
+  const made = check(await sh(host, on, "umask 077; mktemp -d /var/tmp/herdr-files.XXXXXXXX"), "Cannot make a temporary folder").stdout.trim();
+  if (!/^\/var\/tmp\/herdr-files\.[A-Za-z0-9]+$/.test(made)) throw new Error("Cannot make a temporary folder");
+  const packed = { folder: made, archive: `${made}/folder.tar.gz`, warning: null };
+  try {
+    packed.warning = tarResult(await sh(host, on, `${TAR}cd -- "$1" || exit 1
+tar -czf "$2" . || exit 9`, [from, packed.archive], LONG), "Cannot pack this folder");
+  } catch (e) { await unpacked(host, on, made); throw e; }
+  return packed;
+}
+
+// Removes a private folder with all in it. Links in it are not followed.
+async function unpacked(host, on, folder) {
+  try {
+    if (onWindows(host, on)) await powershell(host, `[IO.Directory]::Delete(${quote(folder)}, $true)`, LONG);
+    else await sh(host, on, 'chmod -R u+rwX -- "$1" 2>/dev/null; rm -rf -- "$1"', [folder], LONG);
+  } catch {}
+}
+
+/** Unpacks into `to`: a new folder, or with `merge` one that is there. Resolves with a warning or null. */
+async function unpack(host, on, folder, archive, to, merge) {
+  const inside = joinPath(folder, "unpacked", onWindows(host, on));
+  let warning;
+  if (onWindows(host, on)) {
+    const target = merge ? to : inside;
+    warning = tarResult(await powershell(host, `${WINDOWS_TAR}[void][IO.Directory]::CreateDirectory(${quote(target)}); Set-Location -LiteralPath ${quote(target)}; & $tar -xzf ${quote(archive)} @utf8; if ($LASTEXITCODE) { exit 9 }`, LONG), "Cannot unpack this folder");
+  } else
+    // As this user's own files, and never setuid and the like.
+    warning = tarResult(await sh(host, on, `${TAR}mkdir -- "$2" && cd -- "$2" || exit 1
+tar -xozf "$1"; c=$?
+chmod u+rwx . || exit 1
+find . ! -type l \\( -perm -4000 -o -perm -2000 \\) -exec chmod ug-s {} +
+rm -f -- "$1"
+if [ "$3" ]; then
+  # Without ".": the folder that is there keeps its own permissions.
+  set --  "$3"
+  for p in * .[!.]* ..?*; do if [ -e "$p" ] || [ -L "$p" ]; then set -- "$@" "./$p"; fi; done
+  to=$1; shift
+  [ $# = 0 ] || tar -cf - "$@" | (cd -- "$to" && tar -xof -) || exit 1
+fi
+[ $c = 0 ] || exit 9`, [archive, inside, merge ? to : ""], LONG), "Cannot unpack this folder");
+  if (!merge) await finish(host, on, inside, to, false, "Cannot name the finished folder", "Directory");
+  return warning;
+}
+
 // Removes a private folder and the one file it may hold.
 async function discard(host, on, folder, part) {
   try {
@@ -620,8 +711,9 @@ async function scp(host, machine, from, to, job, progress) {
         if (state.exit_code === 0) return;
         throw new Error(lastWords(text) || `scp failed (exit ${state.exit_code ?? "unknown"})`);
       }
-      const percent = [...text.matchAll(/(\d+)%/g)].pop();
-      if (percent) progress(Number(percent[1]));
+      // "photo.jpg   45%   12MB   3.4MB/s   00:13 ETA"
+      const now = [...text.matchAll(/(\d+)%(?:\s+\S+\s+([\d.]+\s?[KMGT]?B\/s)(?:\s+([\d:]+)\s+ETA)?)?/g)].pop();
+      if (now) progress({ percent: Number(now[1]), speed: now[2]?.replace(/\s?([KMGT]?B)/, " $1"), left: now[3] });
     }
   } finally {
     job.terminal = null;
@@ -639,10 +731,12 @@ export async function cancel(host, job) {
 /**
  * Copies files one after another.
  *   direction  "send" (this computer -> machine) or "download"
- *   files      [{ from, to, replace }], full paths; replace: may overwrite `to`
+ *   files      [{ from, to, replace, folder }], full paths; replace: may overwrite `to`;
+ *              folder: it is one, and with `replace` goes into the one that is there
  *   job        a plain object to hand to cancel()
- *   update     called with (index, { state, percent?, error? })
- * Resolves with [{ ok, error? }]; a failed file does not stop the others.
+ *   update     called with (index, { state, percent?, speed?, left?, error? });
+ *              state: "packing", "copying", "unpacking", "done" or "failed"
+ * Resolves with [{ ok, error?, warning? }]; a failed file does not stop the others.
  */
 export async function transfer(host, machine, direction, files, job, update = () => {}) {
   const on = machine.name, send = direction === "send";
@@ -653,30 +747,42 @@ export async function transfer(host, machine, direction, files, job, update = ()
   try {
     for (const [i, file] of files.entries()) {
       if (job.cancelled) break;
-      update(i, { state: "copying" });
+      update(i, { state: file.folder ? "packing" : "copying" });
       // The temporary folder is inside the destination's own folder, so naming
       // the file is a rename, not another copy.
       const side = send ? on : null, windows = !send && host.windows;
       const cut = Math.max(file.to.lastIndexOf("/"), windows ? file.to.lastIndexOf("\\") : -1) + 1;
       const partName = `.herdr-part-${id}-${i}`, link = `${stage}/${i}`;
-      let folder = null, part = null;
+      let folder = null, part = null, packed = null;
       try {
+        if (file.folder) {
+          packed = await pack(host, send ? null : on, file.from);
+          if (job.cancelled) throw new Cancelled();
+          update(i, { state: "copying" });
+        }
+        const from = packed?.archive ?? file.from;
         folder = await privateFolder(host, side, file.to.slice(0, cut));
         part = joinPath(folder, partName, windows);
-        check(await sh(host, on, 'ln -s -- "$1" "$2"', [send ? folder : file.from, link]), "Cannot prepare the remote machine");
+        check(await sh(host, on, 'ln -s -- "$1" "$2"', [send ? folder : from, link]), "Cannot prepare the remote machine");
         const remote = `${machine.host}:${link}${send ? `/${partName}` : ""}`;
-        await scp(host, machine, send ? file.from : remote, send ? remote : part, job, (percent) => update(i, { state: "copying", percent }));
+        await scp(host, machine, send ? from : remote, send ? remote : part, job, (now) => update(i, { state: "copying", ...now }));
         if (job.cancelled) throw new Cancelled();
-        await finish(host, side, part, file.to, file.replace);
-        results[i] = { ok: true };
-        update(i, { state: "done" });
+        let warning = null;
+        if (packed) {
+          update(i, { state: "unpacking" });
+          warning = await unpack(host, side, folder, part, file.to, file.replace);
+          warning = packed.warning ?? warning;
+        } else await finish(host, side, part, file.to, file.replace);
+        results[i] = warning ? { ok: true, warning } : { ok: true };
+        update(i, { state: "done", warning });
       } catch (e) {
         const error = String(e?.message ?? e);
         results[i] = { ok: false, error };
         update(i, { state: "failed", error });
         if (e instanceof Cancelled || job.cancelled) break;
       } finally {
-        if (folder) await discard(host, side, folder, part);
+        if (packed) await unpacked(host, send ? null : on, packed.folder);
+        if (folder) await (file.folder ? unpacked(host, side, folder) : discard(host, side, folder, part));
       }
     }
   } finally {

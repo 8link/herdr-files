@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Disk space",
+  "overlay": { "kind": "window" },
+  "palette": [
+    { "title": "Disk space (this workspace)", "command": "mod.open", "args": { "name": "herdr-files-disk" }, "words": "storage free used size folder du df", "group": "Files" }
+  ]
+}
