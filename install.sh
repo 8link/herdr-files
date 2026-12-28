@@ -134,7 +134,7 @@ if not found: print("Your layout does not use Herdr's standard tab bar, so there
 PY
   [ -z "$button" ] || herdr check "$home/mods/$bar" >/dev/null 2>&1 || fail "the tab bar copy does not load; switch back to layout $layout in Settings"
   switch_to "$new" || fail "cannot switch to layout $new; pick it in Settings"
-  echo "Done. Layout \"$new\" is on. Click a remote terminal, then Transfer."
+  echo "Done. Layout \"$new\" is on. Click a terminal, then Transfer."
 }
 
 uninstall() {

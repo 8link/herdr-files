@@ -1,0 +1,66 @@
+// The PowerShell side of a window on Windows itself, run by PowerShell 7 on Linux or macOS
+// (or on Windows). Skipped where there is no `pwsh`.
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { execFile, spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import { join } from "node:path";
+import { listFolder, whatIs, suggest, rename, remove, looksLikeText, copyHere, addressPath, parentOf, nameStart } from "../mods/file-transfer/transfer.js";
+
+const skip = spawnSync("pwsh", ["-v"]).status !== 0 && "no pwsh";
+const root = fs.mkdtempSync(join(os.tmpdir(), "hf-win-"));
+after(() => fs.rmSync(root, { recursive: true, force: true }));
+// Off Windows only / separates names, so the \ this code puts into paths is changed back.
+const native = (script) => (process.platform === "win32" ? script : script.replaceAll(/'(\/[^']*(?:''[^']*)*)'/g, (path) => path.replaceAll("\\", "/")));
+const host = { windows: true, exec: (_cmd, args) => new Promise((resolve) =>
+  execFile("pwsh", [...args.slice(0, -1), native(args.at(-1))], (e, stdout, stderr) => resolve({ code: e?.code ?? 0, stdout, stderr }))) };
+
+test("Windows paths typed as an address, and their parents", () => {
+  for (const [typed, path] of [['"D:\\a b"', "D:\\a b"], ["src", "C:\\w\\src"], ["~\\x", "x"], ["~", ""], ["c:/x", "c:/x"], ["\\\\nas\\s", "\\\\nas\\s"], ["D:", "D:"]])
+    assert.equal(addressPath(typed, "C:\\w", true), path, typed);
+  for (const [path, parent] of [["C:\\", null], ["C:\\a", "C:\\"], ["C:\\a\\b", "C:\\a"], ["\\\\nas\\s", null], ["\\\\nas\\s\\x", "\\\\nas\\s"]])
+    assert.equal(parentOf(path, true), parent, path);
+  for (const [path, parent] of [["/", null], ["/a", "/"], ["/a/b", "/a"], ["/a\\b", "/"]]) assert.equal(parentOf(path, false), parent, path);
+  assert.equal(nameStart("C:\\a/b", true), 5);
+});
+
+test("lists, finds and suggests", { skip }, async () => {
+  const d = join(root, "list [x] it's");
+  for (const n of ["Docs", "data"]) fs.mkdirSync(join(d, n), { recursive: true });
+  for (const n of ["dump ż’s.sql", ".env", "notes.md"]) fs.writeFileSync(join(d, n), "12345");
+  fs.utimesSync(join(d, "notes.md"), 1e9, 1e9);
+  const { path, entries } = await listFolder(host, null, d + "/data/../");
+  assert.equal(path, d);
+  assert.deepEqual(entries.map((e) => e.kind + e.name), ["ddata", "dDocs", "f.env", "fdump ż’s.sql", "fnotes.md"]);
+  assert.deepEqual(entries.at(-1), { kind: "f", name: "notes.md", size: 5, modified: 1e9 });
+  assert.equal((await listFolder(host, null, null)).path, fs.realpathSync(os.homedir()));
+  await assert.rejects(listFolder(host, null, join(d, "missing")), (e) => /missing/.test(e.message) && !/\n|At line/.test(e.message));
+  assert.deepEqual((await suggest(host, null, d, "D")).map((e) => e.name), ["data", "Docs", "dump ż’s.sql"]);
+  assert.deepEqual((await suggest(host, null, d, "")).map((e) => e.name), ["data", "Docs", "dump ż’s.sql", "notes.md"]);
+  for (const [n, what] of [["Docs", "folder"], [".env", "file"], ["no", "none"]]) assert.equal(await whatIs(host, null, join(d, n)), what);
+});
+
+test("renames, copies and deletes", { skip }, async () => {
+  const d = join(root, "change");
+  fs.mkdirSync(join(d, "dir/.git"), { recursive: true });
+  fs.mkdirSync(join(d, "keep"));
+  for (const n of ["a it's.txt", "b.txt", "keep/x", "dir/.git/object"]) fs.writeFileSync(join(d, n), n);
+  fs.chmodSync(join(d, "dir/.git/object"), 0o444);
+  fs.symlinkSync(join(d, "keep"), join(d, "dir/link"));
+  fs.symlinkSync(join(d, "keep"), join(d, "link"));
+  await rename(host, null, d, "a it's.txt", "c.txt");
+  await rename(host, null, d, "dir", "dir [2]");
+  await assert.rejects(rename(host, null, d, "c.txt", "b.txt"), /a file with this name/);
+  await assert.rejects(rename(host, null, d, "c.txt", "keep"), /a folder with this name/);
+  await assert.rejects(rename(host, null, d, "c.txt", "con"), /Windows/);
+  await copyHere(host, join(d, "c.txt"), join(d, "copy"));
+  assert.equal(fs.readFileSync(join(d, "copy"), "utf8"), "a it's.txt");
+  fs.writeFileSync(join(d, "bin"), "a\0b");
+  assert.deepEqual([await looksLikeText(host, null, join(d, "bin")), await looksLikeText(host, null, join(d, "copy"))], [false, true]);
+  await remove(host, null, [join(d, "bin"), join(d, "copy")], false);
+  await remove(host, null, [join(d, "dir [2]")], true);
+  await remove(host, null, [join(d, "link")], true);
+  assert.deepEqual(fs.readdirSync(d).sort(), ["b.txt", "c.txt", "keep"]);
+  assert.deepEqual(fs.readdirSync(join(d, "keep")), ["x"]);
+});

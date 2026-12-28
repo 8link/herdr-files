@@ -38,6 +38,16 @@ export function joinPath(folder, name, windows) {
   return /[\\/]$/.test(folder) && (windows || folder.endsWith("/")) ? folder + name : folder + sep + name;
 }
 
+/** The folder a folder is in, or null at the top. */
+export function parentOf(path, windows) {
+  if (!windows) return path === "/" ? null : path.replace(/\/[^/]*$/, "") || "/";
+  const plain = path.replace(/[\\/]+$/, "");
+  // A drive, or a share of another computer.
+  if (/^[a-z]:$/i.test(plain) || /^[\\/]{2}[^\\/]+[\\/][^\\/]+$/.test(plain)) return null;
+  const parent = plain.replace(/[\\/][^\\/]*$/, "");
+  return /^[a-z]:$/i.test(parent) ? `${parent}\\` : parent;
+}
+
 /** Why this computer can't store a file under this name, or null. */
 export function badLocalName(name, windows) {
   if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\0")) return "invalid file name";
@@ -58,6 +68,14 @@ const quote = (s) => "'" + s.replace(/['‘’‚‛]/g, "$&$&") + "'";
 const powershell = (host, script, timeout = 30000) =>
   host.exec(host.program ?? "powershell", ["-NoProfile", "-NonInteractive", "-Command",
     "$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); " + script], { timeout });
+
+// For this computer when it runs Windows, where there is no `sh`: a script whose failure is only its message.
+const onWindows = (host, on) => !on && host.windows;
+const tryPowershell = (host, script, timeout) =>
+  powershell(host, `try { ${script} } catch { [Console]::Error.WriteLine($_.Exception.GetBaseException().Message); exit 1 }`, timeout);
+// $p: a path as typed, from the home folder if relative. "C:" alone would be the drive's current folder.
+const windowsPath = (path) => `$p = ${quote(path ?? "")}; if ($p -match '^[A-Za-z]:$') { $p += '\\' }; ` +
+  "$p = [IO.Path]::GetFullPath([IO.Path]::Combine([Environment]::GetFolderPath('UserProfile'), $p)); ";
 
 /** Windows paths as the WSL distribution that `exec` runs in sees them. */
 export async function guestPaths(host, paths) {
@@ -108,6 +126,7 @@ const LOST = "\ufffd";
  *  entries { kind, name, size, modified }, folders first. No path: the home folder.
  *  `size` in bytes and `modified` in seconds since 1970 are null when unknown. */
 export async function listFolder(host, on, path) {
+  if (onWindows(host, on)) return listWindowsFolder(host, path);
   // CDPATH would send cd elsewhere, and make it print.
   const script = `${FROM_HOME}CDPATH= cd -- "$p" || exit 1
 d=$(pwd -P && printf x) || exit 1
@@ -147,12 +166,42 @@ exit 0`;
   return { path: real, entries: sortEntries(entries, "name", false), limited };
 }
 
+async function listWindowsFolder(host, path) {
+  // Like Explorer, without what is both hidden and system: in a home folder, links nobody can open.
+  const r = check(await tryPowershell(host, `${windowsPath(path)}if ($p.Length -gt [IO.Path]::GetPathRoot($p).Length) { $p = $p.TrimEnd('\\', '/') }
+$o = New-Object Text.StringBuilder; [void]$o.Append($p).Append([char]0); $n = 0
+foreach ($e in (New-Object IO.DirectoryInfo $p).EnumerateFileSystemInfos()) {
+  if (($e.Attributes -band 6) -eq 6) { continue }
+  if ($e -is [IO.DirectoryInfo]) { $k = 'd'; $s = 0 } else { $k = 'f'; $s = $e.Length }
+  [void]$o.Append($k).Append([char]0).Append($e.Name).Append([char]0).Append($s).Append([char]0).Append([Math]::Floor(($e.LastWriteTimeUtc - [DateTime]'1970-01-01').TotalSeconds)).Append([char]0)
+  if (++$n -gt ${LIST_LIMIT}) { break }
+}
+[Console]::Out.Write($o.ToString())`), "Cannot open this folder");
+  const [real, ...fields] = r.stdout.split("\0"), entries = [];
+  for (let i = 0; i + 3 < fields.length; i += 4)
+    entries.push({ kind: fields[i + 1].includes(LOST) ? "o" : fields[i], name: fields[i + 1], size: Number(fields[i + 2]), modified: Number(fields[i + 3]) });
+  const limited = entries.length > LIST_LIMIT;
+  if (limited) entries.length = LIST_LIMIT;
+  return { path: real, entries: sortEntries(entries, "name", false), limited };
+}
+
+/** The top folder of the git checkout a folder is in, else the folder itself. */
+export async function projectFolder(host, on, folder) {
+  const r = await host.exec("git", ["-C", folder, "rev-parse", "--show-toplevel"], { on, timeout: 30000 }).catch(() => null);
+  return (r?.code === 0 && r.stdout.replace(/\r?\n$/, "")) || folder;
+}
+
 /** What was typed or pasted as an address -> a path for `listFolder`: from `folder`,
- *  unless it starts with / or ~. "" is the home folder. */
-export function addressPath(typed, folder) {
+ *  unless it starts with ~ or at the top. "" is the home folder. */
+export function addressPath(typed, folder, windows) {
   const path = unquoted(typed);
-  if (/^~(\/|$)/.test(path)) return path.replace(/^~\/*/, "");
-  return path.startsWith("/") ? path : joinPath(folder, path, false);
+  if ((windows ? /^~([\\/]|$)/ : /^~(\/|$)/).test(path)) return path.replace(windows ? /^~[\\/]*/ : /^~\/*/, "");
+  return (windows ? /^([a-z]:|[\\/])/i : /^\//).test(path) ? path : joinPath(folder, path, windows);
+}
+
+/** Where the last name in a path starts. */
+export function nameStart(path, windows) {
+  return Math.max(path.lastIndexOf("/"), windows ? path.lastIndexOf("\\") : -1) + 1;
 }
 
 /** Pasted paths often have quotes around them. */
@@ -163,6 +212,8 @@ export function unquoted(typed) {
 
 /** What a path names on a machine: "folder", "file", "other" (a device, say) or "none". */
 export async function whatIs(host, on, path) {
+  if (onWindows(host, on))
+    return check(await tryPowershell(host, `${windowsPath(path)}if ([IO.Directory]::Exists($p)) { 'folder' } elseif ([IO.File]::Exists($p)) { 'file' } else { 'none' }`), "Cannot open this path").stdout.trim();
   const r = check(await sh(host, on, `${FROM_HOME}if [ -d "$p" ]; then echo folder; elif [ -f "$p" ]; then echo file; elif [ -e "$p" ]; then echo other; else echo none; fi`, [path]), "Cannot open this path");
   return r.stdout.trim();
 }
@@ -170,6 +221,17 @@ export async function whatIs(host, on, path) {
 /** Folders and files in a folder whose names start with `start`, in any case:
  *  [{ kind, name }]. Hidden ones only when it starts with a dot. */
 export async function suggest(host, on, folder, start) {
+  if (onWindows(host, on)) {
+    const found = check(await tryPowershell(host, `${windowsPath(folder)}$s = ${quote(start)}; $o = New-Object Text.StringBuilder; $n = 0
+foreach ($e in (New-Object IO.DirectoryInfo $p).EnumerateFileSystemInfos()) {
+  if (($e.Attributes -band 6) -eq 6 -or -not $e.Name.StartsWith($s, [StringComparison]::OrdinalIgnoreCase) -or ($s -eq '' -and $e.Name[0] -eq '.')) { continue }
+  if ($e -is [IO.DirectoryInfo]) { $k = 'd' } else { $k = 'f' }
+  [void]$o.Append($k).Append([char]0).Append($e.Name).Append([char]0)
+  if (++$n -ge ${LIST_LIMIT}) { break }
+}
+[Console]::Out.Write($o.ToString())`), "Cannot open this folder");
+    return named(found.stdout);
+  }
   const pattern = start ? `${start.replace(/[\\*?[\]]/g, "\\$&")}*` : "[!.]*";
   // With -L, links count as what they point at.
   const r = check(await sh(host, on, `${FROM_HOME}find -L "\${p%/}/" -mindepth 1 -maxdepth 1 -iname "$2" \\( -type d -o -type f \\) -exec sh -c 'for p; do
@@ -177,7 +239,11 @@ export async function suggest(host, on, folder, start) {
   printf "%s\\0%s\\0" "$k" "\${p##*/}"
 done' sh {} + 2>/dev/null | head -c 200000
 exit 0`, [folder, pattern]), "Cannot open this folder");
-  const fields = r.stdout.split("\0"), entries = [];
+  return named(r.stdout);
+}
+
+function named(output) {
+  const fields = output.split("\0"), entries = [];
   // The last field is empty, or cut short.
   for (let i = 0; i + 2 < fields.length; i += 2)
     if (!fields[i + 1].includes(LOST)) entries.push({ kind: fields[i], name: fields[i + 1] });
@@ -311,13 +377,30 @@ exec perl -e 'my ($a, $b) = @ARGV;
 
 /** Gives a file or folder on a machine another name in its folder. Never replaces. */
 export async function rename(host, on, folder, from, to) {
-  const bad = badLocalName(to, false);
+  const windows = onWindows(host, on), bad = badLocalName(to, windows);
   if (bad) throw new Error(`${to || "No name"}: ${bad}`);
+  if (windows) {
+    // The same name in other letters is no clash.
+    const r = await tryPowershell(host, `$a = ${quote(joinPath(folder, from, true))}; $b = ${quote(joinPath(folder, to, true))}
+if (-not $a.Equals($b, [StringComparison]::OrdinalIgnoreCase)) { if ([IO.Directory]::Exists($b)) { exit ${IS_FOLDER} }; if ([IO.File]::Exists($b)) { exit ${EXISTS} } }
+if ([IO.Directory]::Exists($a)) { Rename-Item -LiteralPath $a -NewName ${quote(to)} } else { [IO.File]::Move($a, $b) }`);
+    if (r.code === EXISTS) throw new Error("a file with this name already exists");
+    if (r.code === IS_FOLDER) throw new Error("a folder with this name already exists");
+    return void check(r, "Cannot rename");
+  }
   await finish(host, on, joinPath(folder, from, false), joinPath(folder, to, false), false, "Cannot rename");
 }
 
 /** Deletes files, or one folder with all that is in it, on a machine. Of a link, only the link. */
 export async function remove(host, on, paths, isFolder) {
+  if (onWindows(host, on)) {
+    // Windows deletes nothing read-only, and git's own files are. Links (1024) are not entered.
+    const script = isFolder
+      ? `function Free($d) { foreach ($e in $d.GetFileSystemInfos()) { if ($e.Attributes -band 1024) { continue }; if ($e.Attributes -band 1) { $e.Attributes = $e.Attributes -bxor 1 }; if ($e -is [IO.DirectoryInfo]) { Free $e } } }
+foreach ($p in @(${paths.map(quote).join(",")})) { $d = New-Object IO.DirectoryInfo $p; if (-not ($d.Attributes -band 1024)) { Free $d }; [IO.Directory]::Delete($p, -not ($d.Attributes -band 1024)) }`
+      : `foreach ($p in @(${paths.map(quote).join(",")})) { $f = New-Object IO.FileInfo $p; if ($f.Exists) { if ($f.Attributes -band 1) { $f.Attributes = $f.Attributes -bxor 1 }; $f.Delete() } }`;
+    return void check(await tryPowershell(host, script, 600000), "Cannot delete");
+  }
   // Without -r, a file that has become a folder meanwhile stays.
   check(await sh(host, on, `${isFolder ? "rm -rf" : "rm -f"} -- "$@"`, paths, 600000), "Cannot delete");
 }
@@ -345,10 +428,20 @@ export function previewName(name, windows) {
 
 /** Whether a file on a machine looks like text: no zero bytes at its start. */
 export async function looksLikeText(host, on, path) {
+  if (onWindows(host, on))
+    return check(await tryPowershell(host, `$f = [IO.File]::Open(${quote(path)}, 'Open', 'Read', 'ReadWrite'); try { $b = New-Object byte[] 8192; $n = $f.Read($b, 0, 8192) } finally { $f.Close() }
+if ($n -and [Array]::IndexOf($b, [byte]0, 0, $n) -ge 0) { 'binary' } else { 'text' }`), "Cannot read this file").stdout.trim() === "text";
   const r = check(await sh(host, on, `: < "$1" || exit 1
 a=$(head -c 8192 < "$1" | wc -c) && b=$(head -c 8192 < "$1" | LC_ALL=C tr -d '\\000' | wc -c) || exit 1
 [ "$a" -eq "$b" ] && echo text || echo binary`, [path]), "Cannot read this file");
   return r.stdout.trim() === "text";
+}
+
+/** Copies a file of this computer into a preview folder. */
+export async function copyHere(host, from, to) {
+  check(host.windows
+    ? await tryPowershell(host, `[IO.File]::Copy(${quote(from)}, ${quote(to)})`, 600000)
+    : await sh(host, null, 'cat < "$1" > "$2"', [from, to], 600000), "Cannot copy this file");
 }
 
 // Windows' PowerShell as programs in WSL can start it, or null outside WSL.

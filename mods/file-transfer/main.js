@@ -1,11 +1,12 @@
 // Sends files to, and downloads files from, the machine a terminal runs on.
+// For a terminal on this computer it shows this computer's files, with nothing to transfer.
 // Props (all optional): { terminal: "machine/t7", action: "send" }.
 // Without a terminal it uses the focused one.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exec, hc, panes, spaces, terminals, focused, pickFiles, pickFolder, props, closeOverlay, theme, window, settings, home, shared, setShared, notify, checking } from "herdr";
-import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, baseName, joinPath, badLocalName, guestPaths, onWindowsDisk, rename, remove, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, openPreviews, dropPreview, addressPath, unquoted, whatIs, suggest, sortEntries, sizeText, dateText, LIST_LIMIT } from "./transfer.js";
+import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, baseName, joinPath, badLocalName, guestPaths, onWindowsDisk, rename, remove, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, openPreviews, dropPreview, addressPath, nameStart, parentOf, projectFolder, copyHere, unquoted, whatIs, suggest, sortEntries, sizeText, dateText, LIST_LIMIT } from "./transfer.js";
 
 const message = (e) => String(e?.message ?? e);
 const LAST_FOLDER = "file-transfer.folder", SORT = "file-transfer.sort";
@@ -51,18 +52,25 @@ export default class FileTransfer extends View {
     const f = focused(), terminal = props()?.terminal ?? f?.shown ?? f?.terminal;
     const slash = terminal?.indexOf("/") ?? -1;
     this.on = slash > 0 ? terminal.slice(0, slash) : null;
-    // Home: where the terminal's space starts its terminals. Empty is the machine's home
-    // folder, which is also where relative paths start.
+    // Home: where the space's first terminal is now, the folder Herdr names the space after. The
+    // folder a space has on record is only where the terminal focused when it was made was, often
+    // another project. Empty is the machine's home folder, which is also where relative paths start.
     const tab = panes().find((p) => p.terminal === terminal)?.tab ?? f?.tab;
-    this.root = (spaces().find((s) => s.machine === this.on && s.tabs.some((x) => x.id === tab))?.folder ?? "").replace(/^~(?=\/|$)\/*/, "");
+    const space = spaces().find((s) => s.tabs.some((x) => x.id === tab));
+    const machineOf = (address) => (address?.includes("/") ? address.slice(0, address.indexOf("/")) : null);
+    const first = space?.tabs.flatMap((x) => panes().filter((p) => p.tab === x.id)).find((p) => p.cwd && p.terminal && machineOf(p.terminal) === this.on);
+    this.root = first?.cwd ?? (space?.machine === this.on ? space.folder : "").replace(/^~(?=[\\/]|$)[\\/]*/, "");
+    if (first) cx.spawn(async (cx) => {
+      this.root = await projectFolder(this.host(cx), this.on, first.cwd);
+      cx.notify();
+    });
     const start = panes().find((p) => p.terminal === terminal)?.cwd ?? terminals().find((t) => t.address === terminal)?.cwd ?? null;
     cx.spawn(async (cx) => { await sweep(this.host(cx)).catch(() => {}); });
     cx.spawn(async (cx) => {
       let moved = false;
       try {
         if (!terminal) throw new Error("Focus a terminal first, then open this again.");
-        if (!this.on) throw new Error("This terminal runs on this computer, so there is nothing to transfer.");
-        this.machine = await findMachine(this.host(cx), this.on);
+        if (this.on) this.machine = await findMachine(this.host(cx), this.on);
         try {
           if (!start) throw new Error("Herdr does not know it");
           this.folder = await listFolder(this.host(cx), this.on, start);
@@ -76,7 +84,7 @@ export default class FileTransfer extends View {
       } catch (e) { this.error = message(e); }
       this.busy = null;
       cx.notify();
-      if (this.folder && !moved && props()?.action === "send") this.pickAndSend(cx);
+      if (this.on && this.folder && !moved && props()?.action === "send") this.pickAndSend(cx);
     });
   }
 
@@ -87,6 +95,12 @@ export default class FileTransfer extends View {
     const wsl = settings()?.wsl || null;
     return { exec, hc, sleep: (ms) => cx.sleep(ms), wsl, windows: window()?.platform === "windows" && !wsl };
   }
+
+  // Whether the files shown have Windows' paths.
+  get windows() { return !this.on && window()?.platform === "windows" && !settings()?.wsl; }
+
+  // A path in the shown folder.
+  path(name) { return joinPath(this.folder.path, name, this.windows); }
 
   // Runs one thing at a time; errors land on screen.
   task(cx, busy, work) {
@@ -142,10 +156,10 @@ export default class FileTransfer extends View {
     a.at = -1;
     const on = this.local ? null : this.on, folder = (this.local?.folder ?? this.folder).path;
     // While a name is being typed, a space at the end belongs to it.
-    const text = /^\s*['"]/.test(typed) ? unquoted(typed) : typed.trimStart(), cut = text.lastIndexOf("/") + 1;
+    const text = /^\s*['"]/.test(typed) ? unquoted(typed) : typed.trimStart(), cut = nameStart(text, this.windows);
     const now = () => this.address === a && a.last === typed;
     const show = (found, cx) => {
-      a.items = found.slice(0, SUGGESTIONS).map((e) => ({ ...e, path: text.slice(0, cut) + e.name + (e.kind === "d" ? "/" : "") }));
+      a.items = found.slice(0, SUGGESTIONS).map((e) => ({ ...e, path: text.slice(0, cut) + e.name + (e.kind === "d" ? (this.windows ? "\\" : "/") : "") }));
       a.more = found.length - a.items.length;
       cx.notify();
     };
@@ -154,7 +168,7 @@ export default class FileTransfer extends View {
       // Not for every key of fast typing.
       await cx.sleep(120);
       if (!now()) return;
-      const found = await suggest(this.host(cx), on, cut ? addressPath(text.slice(0, cut), folder) : folder, text.slice(cut)).catch(() => []);
+      const found = await suggest(this.host(cx), on, cut ? addressPath(text.slice(0, cut), folder, this.windows) : folder, text.slice(cut)).catch(() => []);
       if (now()) show(found, cx);
     });
   }
@@ -174,13 +188,13 @@ export default class FileTransfer extends View {
     const a = this.address, local = this.local, on = local ? null : this.on;
     if (local ? local.loading : this.busy) return;
     if (!typed.trim()) { this.closeAddress(); return cx.notify(); }
-    const path = addressPath(typed, (local?.folder ?? this.folder).path);
+    const path = addressPath(typed, (local?.folder ?? this.folder).path, this.windows);
     Object.assign(a, { items: [], more: 0, at: -1, last: a.input.value() });
     const find = async (cx) => {
       const host = this.host(cx), what = await whatIs(host, on, path);
       if (what === "none") throw new Error(`${unquoted(typed)}: no such file or folder, or no access to it`);
       if (what === "other") throw new Error(`${unquoted(typed)}: neither a file nor a folder`);
-      const cut = path.lastIndexOf("/") + 1;
+      const cut = nameStart(path, this.windows);
       const folder = await listFolder(host, on, what === "folder" ? path : path.slice(0, cut));
       return { folder, file: what === "file" ? path.slice(cut) : null };
     };
@@ -297,7 +311,7 @@ export default class FileTransfer extends View {
     const names = this.selected.has(entry.name) ? [...this.selected] : [entry.name], many = names.length > 1;
     return [
       ...(many ? [] : [["preview", "Preview", (cx) => this.preview(entry, cx)]]),
-      ["download", many ? `Download ${plural(names.length)}…` : "Download…", (cx) => this.download(cx, names)],
+      ...(this.on ? [["download", many ? `Download ${plural(names.length)}…` : "Download…", (cx) => this.download(cx, names)]] : []),
       ["copy", many ? `Copy ${names.length} paths` : "Copy path", (cx) => this.copyPaths(names, cx)],
       ...(many ? [] : [["rename", "Rename…", (cx) => this.rename(entry, cx)]]),
       ["delete", many ? `Delete ${plural(names.length)}…` : "Delete…", (cx) => this.remove(names, false, cx)],
@@ -306,7 +320,7 @@ export default class FileTransfer extends View {
 
   // Full paths on the machine, a line each.
   copyPaths(names, cx) {
-    const paths = names.map((name) => joinPath(this.folder.path, name, false));
+    const paths = names.map((name) => this.path(name));
     cx.write_to_clipboard(paths.join("\n"));
     this.error = null;
     this.note = paths.length === 1 ? `Copied ${paths[0]}` : `Copied ${paths.length} paths`;
@@ -336,8 +350,8 @@ export default class FileTransfer extends View {
   remove(names, isFolder, cx) {
     this.task(cx, "Deleting…", async (cx) => {
       const what = isFolder ? `the folder ${names[0]} and everything in it` : names.length === 1 ? names[0] : `${plural(names.length)} (${shorten(names)})`;
-      if (!await this.ask(cx, `Delete ${what} from ${this.on}? This cannot be undone.`, [["ft-cancel", "Cancel", false], ["ft-yes", "Delete", true, true]])) return;
-      try { await remove(this.host(cx), this.on, names.map((name) => joinPath(this.folder.path, name, false)), isFolder); }
+      if (!await this.ask(cx, `Delete ${what} from ${this.on ?? "this computer"}? This cannot be undone.`, [["ft-cancel", "Cancel", false], ["ft-yes", "Delete", true, true]])) return;
+      try { await remove(this.host(cx), this.on, names.map((name) => this.path(name)), isFolder); }
       // Some may be gone even if one could not be deleted.
       finally { await this.relist(cx).catch(() => {}); }
     });
@@ -351,15 +365,16 @@ export default class FileTransfer extends View {
   async showPreview(file, cx) {
     this.busy = "Preparing the preview…";
     cx.notify();
-    const host = this.host(cx), from = joinPath(this.folder.path, file, false);
+    const host = this.host(cx), from = this.path(file);
     if (!opensAsIs(file) && !await looksLikeText(host, this.on, from))
-      throw new Error(`${file}: there is no safe preview for this type. Download it instead`);
+      throw new Error(`${file}: there is no safe preview for this type${this.on ? ". Download it instead" : ""}`);
     const place = await previewFolder(host);
     let opened = false;
     try {
       const name = previewName(file, Boolean(place.windows));
-      const [r] = await this.run("download", [{ name: file, from, to: joinPath(place.folder, name, host.windows), replace: false }], cx);
-      if (!r.ok) return;
+      const to = joinPath(place.folder, name, host.windows);
+      if (!this.on) await copyHere(host, from, to);
+      else if (!(await this.run("download", [{ name: file, from, to, replace: false }], cx))[0].ok) return;
       this.busy = "Opening…";
       cx.notify();
       await openPreview(host, place, name);
@@ -498,7 +513,7 @@ export default class FileTransfer extends View {
       if (kind === "files" && entry.kind === "f" && !chosen.delete(entry.name)) chosen.add(entry.name);
       return cx.notify();
     }
-    if (entry.kind === "d") return this.open(joinPath(this.folder.path, entry.name, false), cx);
+    if (entry.kind === "d") return this.open(this.path(entry.name), cx);
     if (entry.kind !== "f") return;
     if (!this.selected.delete(entry.name)) this.selected.add(entry.name);
     cx.notify();
@@ -549,7 +564,7 @@ export default class FileTransfer extends View {
         .text_color(on ? t.foreground : t.muted).when(on, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => onClick(cx)).child(label);
 
-    const parent = folder && folder.path !== "/" ? folder.path.replace(/\/[^/]*$/, "") || "/" : null;
+    const parent = folder ? parentOf(folder.path, this.windows) : null;
     const address = this.address, editable = local ? !local.loading : idle;
     const question = this.question, menu = idle ? this.menu : null, items = menu ? this.menuItems(menu.entry) : [];
     const label = { waiting: "waiting", done: "done", failed: "failed" };
@@ -581,12 +596,12 @@ export default class FileTransfer extends View {
         cx.stop_propagation();
       })
       .on_drop((event, cx) => {
-        if (!idle || !event.paths.length) return;
+        if (!idle || !this.on || !event.paths.length) return;
         this.closeAddress();
         this.task(cx, "Checking…", (cx) => this.send(event.paths, cx));
       })
       .child(h_flex().flex_none().items_center().gap(8)
-        .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(local ? `This computer: ${local.kind === "files" ? "choose files to send" : "choose where to save"}` : this.on ? `Files on ${this.on}` : "File transfer"))
+        .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(local ? `This computer: ${local.kind === "files" ? "choose files to send" : "choose where to save"}` : `Files on ${this.on ?? "this computer"}`))
         .child(button("ft-close", "Close", true, false, (cx) => this.leave(cx))))
       .child(h_flex().flex_none().items_center().gap(8)
         .child(h_flex().flex_1().min_w(0).h(34).items_center().rounded(8).border_1().border_color(address ? t.accent : t.input).bg(t.background).overflow_hidden()
@@ -635,7 +650,7 @@ export default class FileTransfer extends View {
         .when(Boolean(local), (el) => el
           .child(button("ft-back", "Cancel", true, false, () => local.resolve(null)))
           .child(button("ft-pick", local.kind === "folder" ? "Save here" : `Send ${local.chosen.size || ""}`.trim(), local.kind === "folder" || local.chosen.size > 0, true, () => this.finishLocal())))
-        .when(!this.job && !local, (el) => el
+        .when(!this.job && !local && Boolean(this.on), (el) => el
           .child(button("ft-send", "Send files…", idle, false, (cx) => this.pickAndSend(cx)))
           .child(button("ft-download", this.selected.size ? `Download ${this.selected.size}…` : "Download…", idle && this.selected.size > 0, true, (cx) => this.download(cx)))))
       .on_window_mouse_move((e, cx) => {

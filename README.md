@@ -1,7 +1,7 @@
 # herdr-files
 
 Copy files between your computer and the SSH server your [Herdr](https://github.com/herdrdev/herdr-app) terminal is on.
-The window opens in the terminal's folder.
+The window opens in the terminal's folder. For a terminal on your own computer it shows your own files.
 
 ![The transfer window with two files selected](docs/screenshot.png)
 
@@ -33,12 +33,12 @@ Run the same command again to update. To read the script first: [install.sh](ins
 
 ## Use
 
-Click a terminal on the server, then **Transfer** in the tab bar. Or right-click the terminal and choose **Send files…** or
+Click a terminal, then **Transfer** in the tab bar. Or right-click the terminal and choose **Send files…** or
 **Download files…**, or pick **Transfer files** in the command palette (Ctrl+Shift+P, Cmd+Shift+P on macOS).
 
 | To | Do this |
 | --- | --- |
-| Open a folder | Click it. `..` goes one folder up, **Home** to the workspace's folder. |
+| Open a folder | Click it. `..` goes one folder up, **Home** to the workspace's project: where its first terminal is, or the top of that git repository. |
 | Go to a path | Click the address (or Ctrl+L), type or paste the path, press Enter. A file opens as a preview. |
 | Download | Click files to select them, then **Download**. |
 | Send | **Send files…**, or drop files on the window. |
@@ -64,6 +64,12 @@ If a file already exists, you are asked whether to replace or skip it. The sorti
 - **Delete** asks first. There is no trash on the server, so it can't be undone.
 
 Folders have Open, Copy path, Rename and Delete. With several files selected, Download, Copy paths and Delete work on all of them.
+
+### Files on this computer
+
+When the terminal runs on your own computer, the window says **Files on this computer**. Its right-click menu in the terminal has
+**Browse files…** instead of sending and downloading. All else works the same: preview, copy path, rename, delete, address and sorting.
+Delete is final here too: files don't go to the trash.
 
 ### Address
 

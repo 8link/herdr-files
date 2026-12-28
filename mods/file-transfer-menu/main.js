@@ -22,10 +22,10 @@ function items() {
   const reachable = inTab && (pane.terminal === target.terminal || isFocused(target));
   return [
     ...(reachable ? [...(term?.selection ? [["Copy", COPY]] : []), ["Paste", PASTE], [null, LINE]] : []),
-    // Only terminals on another machine have somewhere to transfer to.
     ...(target.terminal?.includes("/")
       ? [["Send files…", TRANSFER, { terminal: target.terminal, action: "send" }], ["Download files…", TRANSFER, { terminal: target.terminal }], [null, LINE]]
-      : []),
+      // On this computer there is nothing to transfer, but files to look at.
+      : target.terminal ? [["Browse files…", TRANSFER, { terminal: target.terminal }], [null, LINE]] : []),
     ...(inTab
       ? [
           ["Rename", "pane.rename", { pane: target.pane }],

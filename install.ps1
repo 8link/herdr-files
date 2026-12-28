@@ -151,7 +151,7 @@ function Install-Files($from) {
     }
     $r = Switch-To $new
     if (-not $r.Ok) { Fail "cannot switch to layout $new; pick it in Settings" }
-    Write-Host "Done. Layout `"$new`" is on. Click a remote terminal, then Transfer."
+    Write-Host "Done. Layout `"$new`" is on. Click a terminal, then Transfer."
 }
 
 function Uninstall-Files {

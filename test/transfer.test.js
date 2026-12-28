@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
 import { join } from "node:path";
-import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, guestPaths, onWindowsDisk, rename, remove, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, openPreviews, dropPreview, addressPath, whatIs, suggest, sortEntries, sizeText, dateText, transfer, cancel, abandon } from "../mods/file-transfer/transfer.js";
+import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, guestPaths, onWindowsDisk, rename, remove, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, openPreviews, dropPreview, addressPath, projectFolder, whatIs, suggest, sortEntries, sizeText, dateText, transfer, cancel, abandon } from "../mods/file-transfer/transfer.js";
 
 const ON = "box";
 let root, sshd, port, machine, host, slow = false, started = [];
@@ -278,6 +278,15 @@ test("a relative folder is in the home folder, whatever CDPATH says", async () =
 test("addresses typed or pasted", () => {
   for (const [typed, path] of [["/srv/a b", "/srv/a b"], [" '/srv/a b'\n", "/srv/a b"], ["src", "/work/src"], ["../x", "/work/../x"], ["~", ""], ["~/docs", "docs"], ["~x", "/work/~x"], ['"', '/work/"']])
     assert.equal(addressPath(typed, "/work"), path, typed);
+});
+
+test("the project folder is the git checkout's top", async () => {
+  const d = fs.realpathSync(folder("repo"));
+  fs.mkdirSync(join(d, "a/b"), { recursive: true });
+  assert.equal(await projectFolder(host, ON, join(d, "a/b")), join(d, "a/b"));
+  execFileSync("git", ["init", "-q", d]);
+  assert.equal(await projectFolder(host, ON, join(d, "a/b")), d);
+  assert.equal(await projectFolder(host, ON, join(d, "missing")), join(d, "missing"));
 });
 
 test("finds what an address names, and suggests names", async () => {
