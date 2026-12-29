@@ -108,7 +108,7 @@ The button next to Transfer shows how much is free on the disk of your workspace
 - **Herdr** and **herdr-core** are updated by Herdr itself, as in its **Settings → Updates**. The buttons here do the same.
 - **herdr-files**: the window lists what changed since your version. **Update** shows the command it will run and then what the installer says.
   It waits while files are being copied or a file in the AI agents window is not saved.
-- Once a day it asks GitHub for the list of versions. If Herdr's own updates are set to **Off**, it asks only when you press **Check now**.
+- At every start of Herdr, and then every hour, it asks GitHub for the list of versions. If Herdr's own updates are set to **Off**, it asks only when you press **Check now**.
 
 ### Files on this computer
 

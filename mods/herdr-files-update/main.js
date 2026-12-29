@@ -202,6 +202,6 @@ export default class Update extends View {
         .child(row("herdr-core", core.version, base[0], Boolean(base[2]), base[1])).child(line())
         .child(row("herdr-files", this.version?.slice(0, 7), own[0], own[2], own[1], own[3])))
       .when(Boolean(this.error), (el) => el.child(div().text_color(t.ansi1).child(this.error)))
-      .child(div().text_size(12).text_color(t.dim).child(`${u.mode === "off" ? "Automatic checks are off in Herdr's settings." : "herdr-files is checked once a day; Herdr checks itself and its core."}${checked.length ? ` Last check at ${time(Math.max(...checked))}.` : ""}`));
+      .child(div().text_size(12).text_color(t.dim).child(`${u.mode === "off" ? "Automatic checks are off in Herdr's settings." : "Checked at every start of Herdr and every hour."}${checked.length ? ` Last check at ${time(Math.max(...checked))}.` : ""}`));
   }
 }

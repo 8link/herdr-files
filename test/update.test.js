@@ -43,8 +43,9 @@ test("knows what is newer, and when to ask", async () => {
   assert.equal((await look(answer(200), sha(2), 5)).at, 5);
   await assert.rejects(look(answer(500), sha(2)), /500/);
 
-  const now = 1e12, found = { from: sha(1), ahead: 2, at: now - 2 * 3600000 };
+  const now = 1e12, found = { from: sha(1), ahead: 2, at: now - 10 * 60000 };
   assert.ok(isDue(null, sha(1), false, now) && isDue(found, sha(2), false, now) && isDue(found, sha(1), true, now));
+  assert.ok(isDue(found, sha(1), false, now + 3600000) && !isDue(found, sha(1), true, found.at + 1000));
   assert.ok(!isDue(found, sha(1), false, now) && !isDue(null, null, true, now));
   assert.match(holdUp((k) => (k.endsWith("transfer") ? now - 1000 : null), now), /copied/);
   assert.equal(holdUp(() => now - 60000, now), null);

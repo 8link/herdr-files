@@ -8,7 +8,7 @@ export const FOUND = "herdr-files.newest";
 const BUSY = [["herdr-files.busy-transfer", "Files are being copied. Wait until that is done."], ["herdr-files.busy-agents", "A file in the AI agents window is not saved. Save it first."]];
 /** Why not to update now, or null. */
 export const holdUp = (shared, now = Date.now()) => BUSY.find(([key]) => now - (shared(key) || 0) < 6000)?.[1] ?? null;
-const DAY = 86400000, HOUR = 3600000;
+const HOUR = 3600000, MINUTE = 60000;
 
 const plain = (s) => s.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(lt|gt|quot|apos|amp));/gi, (_m, d, x, name) => (name ? { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" }[name.toLowerCase()] : String.fromCodePoint(d ? Number(d) : parseInt(x, 16))));
 
@@ -35,8 +35,9 @@ export async function look(fetch, from, now = Date.now()) {
   return { ...newest(commits(await r.text()), from), from, at: now };
 }
 
-/** Whether to look by itself: once a day, after a start sooner, and at once for another version. */
-export const isDue = (found, from, started, now = Date.now()) => Boolean(from) && (!found || found.from !== from || !(now - found.at < (started ? HOUR : DAY)));
+/** Whether to look by itself: every hour, as Herdr does for itself, and at once for another version.
+ *  `fresh`: after a start, or when someone opens the window; then only not twice in a minute. */
+export const isDue = (found, from, fresh, now = Date.now()) => Boolean(from) && (!found || found.from !== from || !(now - found.at < (fresh ? MINUTE : HOUR)));
 
 /** What is waiting: names for people, of `updates()` from Herdr and of what was found. */
 export function waiting(updates, found, from) {

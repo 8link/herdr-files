@@ -21,7 +21,7 @@ export function watchUpdates(cx) {
       // Herdr's own setting counts here too: with Off nothing is asked unless someone presses Check now.
       if (updates().mode === "off" || Date.now() < retry || !isDue(shared(FOUND), version, started)) continue;
       try { setShared(FOUND, await look(fetch, version)); cx.notify(); }
-      catch { retry = Date.now() + 3600000; }
+      catch { retry = Date.now() + 300000; }
     }
   });
   return state;
