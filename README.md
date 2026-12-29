@@ -9,7 +9,7 @@ The window opens in the terminal's folder. For a terminal on your own computer i
 - See how full the server's disks are, and which folders take the space.
 - View images, Markdown and text in a window of their own, with a double-click.
 - Preview a remote file in your own apps, also straight from a path in the terminal.
-- See which AI agents are on the server, edit the instructions they start with, look at their skills and hooks, and connect them to each other.
+- See which AI agents are on the server, edit the instructions they start with, look at their skills, hooks and used limits, and connect them to each other.
 - Rename and delete files and folders, make new folders, or copy paths.
 - Type or paste a path to go straight to a folder or file.
 - Sort by name, date or size.
@@ -149,10 +149,14 @@ Click an agent to see:
 - **Instructions**: the files it reads when it starts, such as `CLAUDE.md` and `AGENTS.md`, for this project and for every project. Click one to edit it, or to create it if it is not there.
 - **Skills**: what each is for. Click one to read it.
 - **Hooks**: the commands the agent runs by itself, and when. Only the hooks are shown from its settings, not the rest. A password written in a hook's command would be visible.
+- **Usage**: how much of the account's limits is used, and when they reset. The list shows the limit closest to its end: orange from 80%, red from 95%.
 - **Running**: its terminals in Herdr.
 
 This works for Claude Code, Codex, OpenCode, Grok, Hermes, Gemini CLI and GitHub Copilot. Others, such as Cursor, Kiro, Amp, Kimi and Antigravity, are only listed.
 Skills and hooks that come with Codex plugins are not shown.
+
+**Usage** works for Claude Code, Codex, Grok and Hermes. Each is asked with its own command, which uses none of your limit; herdr-files reads no keys.
+With several Claude accounts (`~/.claude`, `~/.claude-two`), each is asked separately. It asks when you open the window (at most once a minute) and when you press **Refresh**.
 
 When you save a file, the version before goes to `~/.local/state/herdr-files/backups` on that machine (`%LOCALAPPDATA%\herdr-files\backups` on Windows).
 The last 50 are kept. If something else changed the file while you edited it, the window asks which version to keep.

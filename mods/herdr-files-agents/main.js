@@ -1,5 +1,5 @@
 // The AI agents on the shown terminal's machine: which are installed or running, the instructions, skills and
-// hooks they start with, and whether they can reach each other through herdr-core. The instructions can be
+// hooks they start with, how much of their limits is used, and whether they can reach each other through herdr-core. The instructions can be
 // edited here. Nothing is changed before a button is pressed.
 
 import { View, div, svg, image } from "gpui-kit";
@@ -7,9 +7,12 @@ import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
 import { props, closeOverlay, theme, settings, checking, setShared, focused, terminals } from "herdr";
 import { connect, disconnect, isReady, hasRule, save, canSave, RULE } from "./agents.js";
 import { inventory, sessionsOf } from "./inventory.js";
+import { usageOf, tellsUsage, until } from "./usage.js";
 import { machine, agentsHost, CHANGED } from "./agents-button.js";
 
-const MONO = "Geist Mono", SIDE = 236;
+const MONO = "Geist Mono", SIDE = 272;
+// What the agents said last: opening the window again within a minute does not ask again.
+const USAGE = new Map(), FRESH = 60000;
 const message = (e) => String(e?.message ?? e);
 const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
@@ -36,11 +39,30 @@ export default class Agents extends View {
     this.handle.focus();
     this.on = machine();
     this.cwd = focused()?.cwd ?? null;
-    this.work(cx, "Looking…", async () => {});
+    this.look(cx);
+  }
+
+  look(cx, again = false) { this.work(cx, "Looking…", async () => {}, (cx) => this.ask(cx, again)); }
+
+  // Asks each agent for its limits, all at once. The window does not wait for it.
+  ask(cx, again) {
+    const host = agentsHost();
+    for (const a of this.found?.agents ?? []) {
+      const key = `${this.on ?? ""}|${a.id}`, was = USAGE.get(key);
+      if (!tellsUsage(a.key) || !a.program || was?.busy || (!again && was && Date.now() - was.at < FRESH)) continue;
+      const now = { ...was, busy: true, at: Date.now() };
+      USAGE.set(key, now);
+      cx.spawn(async (cx) => {
+        try { Object.assign(now, { said: await usageOf(host, this.on, a), error: null }); } catch (e) { Object.assign(now, { said: null, error: message(e) }); }
+        Object.assign(now, { busy: false, at: Date.now() });
+        cx.notify();
+      });
+    }
+    cx.notify();
   }
 
   // Does something, then looks again.
-  work(cx, busy, action) {
+  work(cx, busy, action, then = null) {
     if (this.busy) return;
     Object.assign(this, { busy, error: null, note: null });
     cx.notify();
@@ -53,6 +75,7 @@ export default class Agents extends View {
       this.at ??= this.missing ? "links" : this.found?.agents[0]?.id ?? null;
       this.busy = null;
       cx.notify();
+      then?.(cx);
     });
   }
 
@@ -171,6 +194,15 @@ export default class Agents extends View {
     const agent = agents.find((a) => a.id === this.at) ?? (this.at === "links" ? null : agents[0] ?? null), links = this.at === "links";
     const go = (id, cx) => this.leave(cx, () => { this.at = id; this.note = this.error = null; });
 
+    const usage = (a) => USAGE.get(`${this.on ?? ""}|${a.id}`);
+    const alarm = (used, calm) => (used >= 95 ? t.ansi1 : used >= 80 ? t.ansi3 : calm);
+    // The limit that is closest to its end.
+    const most = (a) => (usage(a)?.said?.limits ?? []).reduce((m, l) => (!m || l.used > m.used ? l : m), null);
+    const percent = (l) => `${l.used > 0 && l.used < 1 ? "<1" : Math.floor(l.used)}%`;
+    const resets = (l) => (l.resets ? `resets ${until(l.resets)}` : l.says ?? "");
+    // Another settings folder of the same agent is another account: "Claude Code (~/.claude-two)".
+    const named = (a) => /^(.*) \((~\/.*)\)$/.exec(a.name)?.slice(1) ?? [a.name, null];
+
     const row = (id, on, onClick) => hold(h_flex().id(id)).flex_none().px(8).py(7).gap(9).items_center().rounded(8).cursor_pointer()
       .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover))).on_click((_e, cx) => onClick(cx));
     const badge = (id, name, color, tip, text) => h_flex().id(id).gap(3).flex_none().items_center().tooltip(tip).child(glyph(name, 13, color)).when(Boolean(text), (el) => el.child(div().text_size(11).text_color(color).child(text)));
@@ -178,7 +210,8 @@ export default class Agents extends View {
     const side = hold(v_flex().id("agents-side")).w(SIDE).h_full().flex_none().gap(2).p(6).overflow_y_scrollbar().border_r_1().border_color(t.border)
       .children(agents.map((a) => row(`agent-${a.id}`, !links && agent === a, (cx) => go(a.id, cx))
         .child(mark(a, 20))
-        .child(div().flex_1().min_w(0).truncate().child(a.name))
+        .child(v_flex().flex_1().min_w(0).child(div().truncate().child(named(a)[0])).when(Boolean(named(a)[1]), (el) => el.child(div().truncate().text_size(11).text_color(t.dim).child(named(a)[1]))))
+        .when(Boolean(most(a)), (el) => el.child(div().id(`used-${a.id}`).flex_none().text_size(11).text_color(alarm(most(a).used, t.muted)).tooltip(`${most(a).name}: ${percent(most(a))} of the limit used, ${resets(most(a))}`).child(percent(most(a)))))
         .when(running(a).length > 0, (el) => el.child(badge(`running-${a.id}`, "running", t.ansi4, `Running in ${plural(running(a).length, "terminal")} of Herdr`, String(running(a).length))))
         .when(Boolean(a.program), (el) => el.child(badge(`installed-${a.id}`, "installed", t.muted, `Installed: ${this.short(a.program)}`)))
         .when(Boolean(a.setup), (el) => el.child(badge(`linked-${a.id}`, "linked", isReady(a.setup) ? t.ansi2 : t.ansi3, isReady(a.setup) ? "Can reach the other agents through Herdr" : "Not connected to the other agents")))))
@@ -214,6 +247,19 @@ export default class Agents extends View {
           .child(div().truncate().text_size(11).text_color(t.dim).child(this.short(h.path)))))
         .when(!a.hooks.length, (el) => el.child(div().p(8).child(quiet("No hooks. They are commands an agent runs by itself, for example when it starts."))))
         .children(a.problems.map((p) => div().px(8).py(4).text_size(12).text_color(t.ansi3).child(this.short(p)))),
+      usage: (a) => {
+        const u = usage(a), said = u?.said, room = width - SIDE - 66;
+        return scroll("agents-usage")
+          .children((said?.limits ?? []).map((l, i) => v_flex().id(`limit-${i}`).flex_none().px(8).py(8).gap(6)
+            .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().child(l.name)).child(div().flex_none().text_color(alarm(l.used, t.foreground)).child(`${percent(l)} used`)))
+            .child(div().w(room).h(6).rounded(3).overflow_hidden().bg(t.selected).child(div().h(6).rounded(3).w(Math.round(room * Math.min(1, l.used / 100))).bg(alarm(l.used, t.ansi4))))
+            .when(Boolean(resets(l)), (el) => el.child(quiet(resets(l)[0].toUpperCase() + resets(l).slice(1))))))
+          .when(Boolean(said) && !said.limits.length, (el) => el.child(div().p(8).child(quiet("It reports no limits for this account."))))
+          .when(Boolean(u?.error) && !u.busy, (el) => el.child(div().px(8).py(4).text_color(t.ansi3).child(`Its limits could not be read: ${u.error}`)))
+          .when(!a.program, (el) => el.child(div().p(8).child(quiet("Its command was not found here, so it cannot be asked."))))
+          .when(Boolean(u?.busy), (el) => el.child(div().p(8).child(quiet("Asking…"))))
+          .when(Boolean(said) && !u.busy, (el) => el.child(div().px(8).pt(6).child(quiet([said.plan ? `Plan: ${said.plan}` : null, "The limits are the account's, on all computers together."].filter(Boolean).join("  ·  ")))));
+      },
       terminals: (a) => scroll("agents-terminals").children(running(a).map((s, i) => h_flex().id(`terminal-${i}`).flex_none().px(8).py(6).gap(8).items_center()
           .child(glyph("running", 14, t.ansi4)).child(div().w(64).flex_none().truncate().child(s.address.split("/").pop()))
           .child(div().flex_1().min_w(0).truncate().font_family(MONO).text_size(12).text_color(t.muted).child(this.short(s.cwd ?? "")))
@@ -222,7 +268,7 @@ export default class Agents extends View {
     };
     const about1 = (a) => [a.program ? `Installed: ${this.short(a.program)}` : a.id.startsWith("session-") ? "Found in a terminal" : "Has settings here, but its command was not found",
       ...(a.setup ? [isReady(a.setup) ? "connected to the other agents" : "not connected to the other agents"] : [])].join("  ·  ");
-    const tabs = (a) => [...(a.instructions ? [["instructions", "Instructions", a.instructions.filter((f) => f.size !== null).length], ["skills", "Skills", a.skills.length], ["hooks", "Hooks", a.hooks.length]] : []), ["terminals", "Running", running(a).length]];
+    const tabs = (a) => [...(a.instructions ? [["instructions", "Instructions", a.instructions.filter((f) => f.size !== null).length], ["skills", "Skills", a.skills.length], ["hooks", "Hooks", a.hooks.length]] : []), ...(tellsUsage(a.key) ? [["usage", "Usage", most(a) ? percent(most(a)) : ""]] : []), ["terminals", "Running", running(a).length]];
 
     const agentPane = (a) => {
       const all = tabs(a), tab = all.some(([id]) => id === this.tab) ? this.tab : all[0][0];
@@ -278,7 +324,7 @@ export default class Agents extends View {
       })
       .child(h_flex().flex_none().items_center().gap(8)
         .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(`AI agents on ${this.on ?? "this computer"}`))
-        .child(button("agents-again", "Refresh", idle && !file, false, (cx) => this.work(cx, "Looking…", async () => {})))
+        .child(button("agents-again", "Refresh", idle && !file, false, (cx) => this.look(cx, true)))
         .child(button("agents-close", "Close", true, false, (cx) => this.leave(cx, close))))
       .child(h_flex().flex_1().min_h(0).rounded(9).border_1().border_color(t.border).overflow_hidden().child(side).child(div().flex_1().min_w(0).h_full().px(8).py(10).child(pane)))
       .when(Boolean(this.error ?? this.note), (el) => el.child(div().flex_none().text_color(this.error ? t.ansi1 : t.ansi2).child(this.error ?? this.note)))
