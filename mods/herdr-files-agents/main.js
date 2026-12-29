@@ -120,7 +120,11 @@ export default class Agents extends View {
           syntax: { heading: t.ansi4, strong: t.foreground, list: t.ansi5, code: t.ansi2, quote: t.dim, link: t.ansi6, keyword: t.ansi5, string: t.ansi2, comment: t.dim } });
         file.editor.on("change", (_e, cx) => {
           const dirty = file.editor.value() !== file.first;
-          if (dirty !== file.dirty) { file.dirty = dirty; cx.notify(); }
+          if (dirty === file.dirty) return;
+          file.dirty = dirty;
+          cx.notify();
+          // The Updates window waits for this: an update loads this window anew.
+          if (dirty) cx.spawn(async (cx) => { for (; file.dirty && this.file === file; await cx.sleep(2000)) setShared("herdr-files.busy-agents", Date.now()); setShared("herdr-files.busy-agents", null); });
         });
         this.file = file;
         if (!file.fixed) file.editor.focus();

@@ -32,8 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/8link/herdr-files/main/install.sh |
 irm https://raw.githubusercontent.com/8link/herdr-files/main/install.ps1 | iex
 ```
 
-**Update** in the Transfer window gets the newest version later: it shows the command it will run and then what the installer says.
-Or run the same command again. To read the script first: [install.sh](install.sh), [install.ps1](install.ps1).
+**Updates** in the tab bar gets the newest version later, see [Updates](#updates). Or run the same command again. To read the script first: [install.sh](install.sh), [install.ps1](install.ps1).
 
 ## Use
 
@@ -50,7 +49,6 @@ Click a terminal, then **Transfer** in the tab bar. Or right-click the terminal 
 | Stop a copy | **Stop**. No half-copied file is left under the real name. |
 | Sort | **Name**, **Date** or **Size**; **Ascending** switches the order. |
 | Move the window | Drag its background. |
-| Update | **Update**. If there is nothing newer, it says so and changes nothing. |
 | Resize the window | Drag its right or bottom edge, or the corner. |
 
 If something with the same name is already there, you choose: skip it, keep both, or replace it. Folders are merged: files with the same name
@@ -100,6 +98,17 @@ The button next to Transfer shows how much is free on the disk of your workspace
   press it, as a big disk can take minutes, 10 at most. Then click folders to look inside.
 
 **Show files** opens the folder in the Transfer window. Folders your user may not read are not counted.
+
+### Updates
+
+![The Updates window](docs/updates.png)
+
+**Updates** in the tab bar shows the versions of Herdr, herdr-core and herdr-files in one place. A dot on it means that one of them has a newer version.
+
+- **Herdr** and **herdr-core** are updated by Herdr itself, as in its **Settings → Updates**. The buttons here do the same.
+- **herdr-files**: the window lists what changed since your version. **Update** shows the command it will run and then what the installer says.
+  It waits while files are being copied or a file in the AI agents window is not saved.
+- Once a day it asks GitHub for the list of versions. If Herdr's own updates are set to **Off**, it asks only when you press **Check now**.
 
 ### Files on this computer
 
@@ -214,10 +223,10 @@ Everything is in Herdr's own folder, `~/.config/herdr-app` (on Windows too):
 
 - `mods/file-transfer`: the window.
 - `mods/herdr-files-disk`: the disk space window.
-- `mods/herdr-files-update`: the update window.
+- `mods/herdr-files-update`: the Updates window.
 - `mods/herdr-files-agents`: the AI agents window.
 - `mods/file-transfer-menu`: the terminal's right-click menu with file transfer and Preview added.
-- `mods/sheet-tabs-herdr-files`: a copy of Herdr's tab bar with the Transfer, Disk and Agents buttons.
+- `mods/sheet-tabs-herdr-files`: a copy of Herdr's tab bar with the Transfer, Disk, Agents and Updates buttons.
 - `mods/sheet-side-herdr-files`: a copy of Herdr's sidebar with more items in the menu of a space. Only the **Spaces** list uses it.
 - `layouts/<your layout>-herdr-files.json`: a copy of your layout that uses these. It is switched on.
 

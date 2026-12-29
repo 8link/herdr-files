@@ -7,7 +7,7 @@
 # Adds the mods, Transfer and Disk buttons next to Files, and the right-click items.
 # Works on copies of your layout and tab bar; the originals stay as they are.
 # From a checkout, `sh install.sh` installs the files beside it. Run again to update.
-# With --update it stops when the newest version is already there: the Update button runs that.
+# With --update it stops when the newest version is already there: the Updates window runs that.
 # HERDR_FILES_REPO and HERDR_FILES_REF pick another repository, or a branch, tag or commit.
 set -eu
 
@@ -71,7 +71,7 @@ short() { if [ "$1" ]; then printf %.7s "$1"; else echo "an older version"; fi; 
 menu_files() { cp "$here/mods/herdr-files-disk/workspace.js" "$here/mods/herdr-files-disk/space-menu.js" "$home/mods/$side/"; }
 
 # The buttons' own code, which the tab bar has to have beside it.
-button_files() { cp "$here/mods/herdr-files-disk/disk.js" "$here/mods/herdr-files-disk/disk-button.js" "$here/mods/herdr-files-disk/workspace.js" "$here/mods/herdr-files-agents/agents.js" "$here/mods/herdr-files-agents/agents-button.js" "$home/mods/$bar/"; }
+button_files() { cp "$here/mods/herdr-files-disk/disk.js" "$here/mods/herdr-files-disk/disk-button.js" "$here/mods/herdr-files-disk/workspace.js" "$here/mods/herdr-files-agents/agents.js" "$here/mods/herdr-files-agents/agents-button.js" "$here/mods/herdr-files-update/versions.js" "$here/mods/herdr-files-update/updates-button.js" "$home/mods/$bar/"; }
 
 install() {
   version=
@@ -107,14 +107,14 @@ install() {
 
   # Checked before copying: a copy that cannot get the buttons is of no use.
   button=1
-  if [ ! -d "$home/mods/$bar" ] && ! add check "$home/mods/sheet-tabs/main.js" tab-bar disk-button agents-button; then
+  if [ ! -d "$home/mods/$bar" ] && ! add check "$home/mods/sheet-tabs/main.js" tab-bar disk-button agents-button updates-button; then
     button=
-    echo "This Herdr version's tab bar is different, so there are no Transfer, Disk and Agents buttons. Use the right-click menu or the command palette."
+    echo "This Herdr version's tab bar is different, so there are no Transfer, Disk, Agents and Updates buttons. Use the right-click menu or the command palette."
   elif [ ! -d "$home/mods/$bar" ]; then
     herdr do mod.clone --name sheet-tabs --as "$bar" >/dev/null || fail "cannot copy Herdr's tab bar"
     wait_for "$home/mods/$bar/main.js"
     button_files
-    add patch "$home/mods/$bar/main.js" tab-bar disk-button agents-button || fail "cannot add the buttons; delete $home/mods/$bar, then run this again"
+    add patch "$home/mods/$bar/main.js" tab-bar disk-button agents-button updates-button || fail "cannot add the buttons; delete $home/mods/$bar, then run this again"
   else
     # Copies made before the window could be resized give it a fixed size.
     python3 - "$home/mods/$bar/main.js" <<'PY' || fail "cannot update $home/mods/$bar/main.js"
@@ -135,6 +135,9 @@ PY
     # And before there was an Agents button.
     grep -q 'agents-button.js' "$home/mods/$bar/main.js" || add patch "$home/mods/$bar/main.js" agents-button ||
       echo "Your copy of the tab bar was changed, so there is no Agents button. To get it, uninstall and install again."
+    # And before the Updates button was here instead of in the Transfer window.
+    grep -q 'updates-button.js' "$home/mods/$bar/main.js" || add patch "$home/mods/$bar/main.js" updates-button ||
+      echo "Your copy of the tab bar was changed, so there is no Updates button. To get it, uninstall and install again."
   fi
 
   # The sidebar's list of spaces, with a few more items in its right-click menu.
@@ -188,7 +191,7 @@ save(layout_file, json.dumps(layout, indent=2, ensure_ascii=False) + "\n")
 if not found: print("Your layout does not use Herdr's standard tab bar, so there is no button. Use the right-click menu or the command palette.")
 PY
   [ -z "$button" ] || herdr check "$home/mods/$bar" >/dev/null 2>&1 || fail "the tab bar copy does not load; switch back to layout $layout in Settings"
-  # Not when it is on already: that would close open windows, such as the one of the Update button.
+  # Not when it is on already: that would close open windows, such as the Updates window.
   [ "$layout" = "$new" ] || switch_to "$new" || fail "cannot switch to layout $new; pick it in Settings"
   [ -z "$version" ] || printf '%s\n' "$version" > "$home/mods/file-transfer/version"
   [ -z "$update" ] || { echo "Updated to $(short "$version")."; return; }

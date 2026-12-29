@@ -6,7 +6,7 @@
 # Adds the mods, Transfer and Disk buttons next to Files, and the right-click items.
 # Works on copies of your layout and tab bar; the originals stay as they are.
 # From a checkout, .\install.ps1 installs the files beside it. Run again to update.
-# With -Update it stops when the newest version is already there: the Update button runs that.
+# With -Update it stops when the newest version is already there: the Updates window runs that.
 # HERDR_FILES_REPO and HERDR_FILES_REF pick another repository, or a branch, tag or commit.
 # For Windows PowerShell 5.1 and PowerShell 7. ASCII only: 5.1 misreads anything else.
 param([switch]$Uninstall, [switch]$Update)
@@ -89,7 +89,7 @@ function Add-Button($file, $from, [string[]]$buttons) {
 }
 # The buttons' own code, which the tab bar has to have beside it.
 function Copy-ButtonFiles($from) {
-    foreach ($file in "herdr-files-disk\disk.js", "herdr-files-disk\disk-button.js", "herdr-files-disk\workspace.js", "herdr-files-agents\agents.js", "herdr-files-agents\agents-button.js") { Copy-Item -LiteralPath (Join-Path $from "mods\$file") -Destination (Join-Path $mods $bar) -Force }
+    foreach ($file in "herdr-files-disk\disk.js", "herdr-files-disk\disk-button.js", "herdr-files-disk\workspace.js", "herdr-files-agents\agents.js", "herdr-files-agents\agents-button.js", "herdr-files-update\versions.js", "herdr-files-update\updates-button.js") { Copy-Item -LiteralPath (Join-Path $from "mods\$file") -Destination (Join-Path $mods $bar) -Force }
 }
 # The menu's own code, which the sidebar has to have beside it.
 function Copy-MenuFiles($from) {
@@ -140,17 +140,17 @@ function Install-Files($from, $version) {
     # Checked before copying: a copy that cannot get the buttons is of no use.
     $button = $true
     if (-not (Test-Path -LiteralPath $barFile)) {
-        if (Add-Button (Join-Path $mods "sheet-tabs\main.js") $from "tab-bar", "disk-button", "agents-button") {
+        if (Add-Button (Join-Path $mods "sheet-tabs\main.js") $from "tab-bar", "disk-button", "agents-button", "updates-button") {
             $r = Herdr @("do", "mod.clone", "--name", "sheet-tabs", "--as", $bar)
             if (-not $r.Ok) { Fail "cannot copy Herdr's tab bar: $($r.Output) $($r.Error)" }
             Wait-File $barFile
             Copy-ButtonFiles $from
-            $code = Add-Button $barFile $from "tab-bar", "disk-button", "agents-button"
+            $code = Add-Button $barFile $from "tab-bar", "disk-button", "agents-button", "updates-button"
             if (-not $code) { Fail "cannot add the buttons; delete $(Join-Path $mods $bar), then run this again" }
             Save-Text $barFile $code
         } else {
             $button = $false
-            Write-Host "This Herdr version's tab bar is different, so there are no Transfer, Disk and Agents buttons. Use the right-click menu or the command palette."
+            Write-Host "This Herdr version's tab bar is different, so there are no Transfer, Disk, Agents and Updates buttons. Use the right-click menu or the command palette."
         }
     } else {
         # Copies made before the window could be resized give it a fixed size.
@@ -169,6 +169,12 @@ function Install-Files($from, $version) {
             $now = Add-Button $barFile $from "agents-button"
             if ($now) { Save-Text $barFile $now }
             else { Write-Host "Your copy of the tab bar was changed, so there is no Agents button. To get it, uninstall and install again." }
+        }
+        # And before the Updates button was here instead of in the Transfer window.
+        if (-not (Has-Text $barFile "updates-button.js")) {
+            $now = Add-Button $barFile $from "updates-button"
+            if ($now) { Save-Text $barFile $now }
+            else { Write-Host "Your copy of the tab bar was changed, so there is no Updates button. To get it, uninstall and install again." }
         }
     }
 
@@ -221,7 +227,7 @@ function Install-Files($from, $version) {
         $check = Herdr @("check", (Join-Path $mods $bar))
         if (-not $check.Ok) { Fail "the tab bar copy does not load; switch back to layout $layout in Settings. $($check.Error)" }
     }
-    # Not when it is on already: that would close open windows, such as the one of the Update button.
+    # Not when it is on already: that would close open windows, such as the Updates window.
     if ($layout -cne $new) {
         $r = Switch-To $new
         if (-not $r.Ok) { Fail "cannot switch to layout $new; pick it in Settings" }
