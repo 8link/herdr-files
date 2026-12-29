@@ -1,0 +1,14 @@
+[
+  {
+    "old": "import { coreMachines, DEFAULT_COLOR,",
+    "new": "import { spaceTools } from \"./space-menu.js\";\nimport { coreMachines, DEFAULT_COLOR,"
+  },
+  {
+    "old": "      { ...command(\"Close\", \"x\", \"space.close\"), separated: true },",
+    "new": "      ...spaceTools(id),\n      { ...command(\"Close\", \"x\", \"space.close\"), separated: true },"
+  },
+  {
+    "old": "          .child(icon(item.icon, 14).text_color(t.muted))",
+    "new": "          .child((item.svg ? svg(item.svg).size(14).flex_none() : icon(item.icon, 14)).text_color(t.muted))"
+  }
+]

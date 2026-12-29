@@ -46,8 +46,8 @@ find_files() {
   [ -f "$here/mods/file-transfer/main.js" ] && [ -f "$here/install/tab-bar.json" ] || fail "the download is not complete; try again"
 }
 
-# tab_bar check|patch FILE BUTTON...: whether the buttons (files in install/) can be added to FILE; adds them.
-tab_bar() {
+# add check|patch FILE PART...: whether the parts (files in install/) can be added to FILE; adds them.
+add() {
   python3 - "$here/install" "$@" <<'PY'
 import json, os, sys, tempfile
 folder, what, path, *buttons = sys.argv[1:]
@@ -67,8 +67,11 @@ PY
 # A commit as people know it.
 short() { if [ "$1" ]; then printf %.7s "$1"; else echo "an older version"; fi; }
 
+# The menu's own code, which the sidebar has to have beside it.
+menu_files() { cp "$here/mods/herdr-files-disk/workspace.js" "$here/mods/herdr-files-disk/space-menu.js" "$home/mods/$side/"; }
+
 # The buttons' own code, which the tab bar has to have beside it.
-button_files() { cp "$here/mods/herdr-files-disk/disk.js" "$here/mods/herdr-files-disk/disk-button.js" "$here/mods/herdr-files-agents/agents.js" "$here/mods/herdr-files-agents/agents-button.js" "$home/mods/$bar/"; }
+button_files() { cp "$here/mods/herdr-files-disk/disk.js" "$here/mods/herdr-files-disk/disk-button.js" "$here/mods/herdr-files-disk/workspace.js" "$here/mods/herdr-files-agents/agents.js" "$here/mods/herdr-files-agents/agents-button.js" "$home/mods/$bar/"; }
 
 install() {
   version=
@@ -89,6 +92,9 @@ install() {
   if [ -d "$home/mods/$bar" ] && ! grep -q 'mod: "file-transfer"' "$home/mods/$bar/main.js"; then
     fail "$home/mods/$bar exists but is not from this installer (or a run was interrupted). Rename or delete it, then run this again"
   fi
+  if [ -d "$home/mods/$side" ] && ! { grep -q 'space-menu.js' "$home/mods/$side/menus.js" && grep -q 'height: 400' "$home/mods/$side/spaces.js"; } 2>/dev/null; then
+    fail "$home/mods/$side exists but is not from this installer (or a run was interrupted). Rename or delete it, then run this again"
+  fi
   if [ -f "$home/layouts/$new.json" ] && ! grep -q '"file-transfer-menu"' "$home/layouts/$new.json"; then
     fail "$home/layouts/$new.json exists but is not from this installer (or a run was interrupted). Rename or delete it, then run this again"
   fi
@@ -101,14 +107,14 @@ install() {
 
   # Checked before copying: a copy that cannot get the buttons is of no use.
   button=1
-  if [ ! -d "$home/mods/$bar" ] && ! tab_bar check "$home/mods/sheet-tabs/main.js" tab-bar disk-button agents-button; then
+  if [ ! -d "$home/mods/$bar" ] && ! add check "$home/mods/sheet-tabs/main.js" tab-bar disk-button agents-button; then
     button=
     echo "This Herdr version's tab bar is different, so there are no Transfer, Disk and Agents buttons. Use the right-click menu or the command palette."
   elif [ ! -d "$home/mods/$bar" ]; then
     herdr do mod.clone --name sheet-tabs --as "$bar" >/dev/null || fail "cannot copy Herdr's tab bar"
     wait_for "$home/mods/$bar/main.js"
     button_files
-    tab_bar patch "$home/mods/$bar/main.js" tab-bar disk-button agents-button || fail "cannot add the buttons; delete $home/mods/$bar, then run this again"
+    add patch "$home/mods/$bar/main.js" tab-bar disk-button agents-button || fail "cannot add the buttons; delete $home/mods/$bar, then run this again"
   else
     # Copies made before the window could be resized give it a fixed size.
     python3 - "$home/mods/$bar/main.js" <<'PY' || fail "cannot update $home/mods/$bar/main.js"
@@ -124,20 +130,38 @@ if now != code:
 PY
     button_files
     # Copies made before there was a Disk button.
-    grep -q 'disk-button.js' "$home/mods/$bar/main.js" || tab_bar patch "$home/mods/$bar/main.js" disk-button ||
+    grep -q 'disk-button.js' "$home/mods/$bar/main.js" || add patch "$home/mods/$bar/main.js" disk-button ||
       echo "Your copy of the tab bar was changed, so there is no Disk button. To get it, uninstall and install again."
     # And before there was an Agents button.
-    grep -q 'agents-button.js' "$home/mods/$bar/main.js" || tab_bar patch "$home/mods/$bar/main.js" agents-button ||
+    grep -q 'agents-button.js' "$home/mods/$bar/main.js" || add patch "$home/mods/$bar/main.js" agents-button ||
       echo "Your copy of the tab bar was changed, so there is no Agents button. To get it, uninstall and install again."
   fi
+
+  # The sidebar's list of spaces, with a few more items in its right-click menu.
+  menu=1
+  if [ -d "$home/mods/$side" ]; then menu_files
+  elif add check "$home/mods/sheet-side/menus.js" space-menu && add check "$home/mods/sheet-side/spaces.js" space-menu-size; then
+    herdr do mod.clone --name sheet-side --as "$side" >/dev/null || fail "cannot copy Herdr's sidebar"
+    wait_for "$home/mods/$side/mod.json"
+    menu_files
+    { add patch "$home/mods/$side/menus.js" space-menu && add patch "$home/mods/$side/spaces.js" space-menu-size; } || fail "cannot change the menu of the spaces; delete $home/mods/$side, then run this again"
+  else
+    menu=
+    echo "This Herdr version's sidebar is different, so the right-click menu of a space stays as it is."
+  fi
+  if [ "$menu" ] && ! herdr check "$home/mods/$side" >/dev/null 2>&1; then
+    menu=
+    echo "The copy of the sidebar does not load, so Herdr's own is used."
+  fi
+
   if [ ! -f "$home/layouts/$new.json" ]; then
     herdr do layout.clone "$(python3 -c 'import json,sys; print(json.dumps({"name": sys.argv[1], "as": sys.argv[2]}))' "$layout" "$new")" >/dev/null || fail "cannot copy the layout $layout"
     wait_for "$home/layouts/$new.json"
   fi
 
-  python3 - "$home/layouts/$new.json" "$bar" "$button" <<'PY' || exit 1
+  python3 - "$home/layouts/$new.json" "$bar" "$button" "$side" "$menu" <<'PY' || exit 1
 import json, os, sys, tempfile
-layout_file, bar, button = sys.argv[1:]
+layout_file, bar, button, side, menu = sys.argv[1:]
 
 def save(path, text):
     fd, new = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".herdr-files-")
@@ -152,6 +176,9 @@ def walk(node):
     if isinstance(node, dict):
         if node.get("mod") in ("sheet-tabs", bar):
             node["mod"] = bar if button else "sheet-tabs"; found += 1
+        # Only the list of spaces: the sidebar's other parts stay Herdr's own.
+        if node.get("mod") in ("sheet-side", side) and (node.get("props") or {}).get("part") == "spaces":
+            node["mod"] = side if menu else "sheet-side"
         for value in node.values(): walk(value)
     elif isinstance(node, list):
         for value in node: walk(value)
@@ -181,11 +208,12 @@ uninstall() {
   done
   # A layout of your own that uses the mods would break without them.
   for f in "$home"/layouts/*.json; do
-    if [ -f "$f" ] && grep -Eq '"(file-transfer|file-transfer-menu|herdr-files-disk|herdr-files-update|herdr-files-agents|sheet-tabs-herdr-files)"' "$f"; then
+    if [ -f "$f" ] && grep -Eq '"(file-transfer|file-transfer-menu|herdr-files-disk|herdr-files-update|herdr-files-agents|sheet-tabs-herdr-files|sheet-side-herdr-files)"' "$f"; then
       fail "$f uses these mods, so they were kept. Change it, then run this again"
     fi
   done
   if [ -f "$home/mods/$bar/main.js" ] && grep -q 'mod: "file-transfer"' "$home/mods/$bar/main.js"; then rm -rf -- "$home/mods/$bar"; fi
+  if grep -q 'space-menu.js' "$home/mods/$side/menus.js" 2>/dev/null; then rm -rf -- "$home/mods/$side"; fi
   rm -rf -- "$home/mods/file-transfer" "$home/mods/file-transfer-menu" "$home/mods/herdr-files-disk" "$home/mods/herdr-files-update" "$home/mods/herdr-files-agents"
   echo "herdr-files is uninstalled. Layout \"$layout\" is on."
 }
@@ -194,7 +222,7 @@ uninstall() {
 main() {
   app=${HERDR_APP:-herdr-app}
   home=${HERDR_APP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app}
-  bar=sheet-tabs-herdr-files
+  bar=sheet-tabs-herdr-files side=sheet-side-herdr-files
   if ! command -v "$app" >/dev/null; then
     [ -x "$HOME/.local/bin/herdr-app" ] || case $(uname -r) in
       *[Mm]icrosoft*) fail "the Herdr app is not installed in this WSL distribution. If you use the Windows app, run install.ps1 in PowerShell on Windows instead" ;;

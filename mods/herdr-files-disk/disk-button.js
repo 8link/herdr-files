@@ -1,27 +1,15 @@
 // The Disk button of the tab bar: shows how much is free on the disk of the shown workspace.
-// The installer copies this file, and disk.js, into its copy of the tab bar.
+// The installer copies this file, disk.js and workspace.js into its copy of the tab bar.
 
 import { svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { exec, spaces, panes, openOverlay, checking, theme, window, settings } from "herdr";
+import { exec, openOverlay, checking, theme, window, settings } from "herdr";
 import { diskOf, sizeText, isLow } from "./disk.js";
+import { workspace } from "./workspace.js";
 
 /** The room the button takes with its label. */
 export const DISK_WIDTH = 112;
 const EVERY = 5 * 60000;
-
-/** The shown workspace: { name, on, folder, terminal }, or null. Its folder is where its first
- *  terminal is: the one on record is often another project's (see file-transfer). */
-export function workspace() {
-  const space = spaces().find((s) => s.active);
-  if (!space) return null;
-  const all = space.tabs.flatMap((x) => panes().filter((p) => p.tab === x.id && p.terminal && p.cwd));
-  const machineOf = (address) => (address.includes("/") ? address.slice(0, address.indexOf("/")) : null);
-  const first = all.find((p) => machineOf(p.terminal) === space.machine) ?? all[0];
-  return first
-    ? { name: space.name, on: machineOf(first.terminal), folder: first.cwd, terminal: first.terminal }
-    : { name: space.name, on: space.machine, folder: space.folder.replace(/^~(?=[\\/]|$)[\\/]*/, ""), terminal: null };
-}
 
 export const diskHost = () => ({ exec, windows: window()?.platform === "windows" && !settings()?.wsl });
 

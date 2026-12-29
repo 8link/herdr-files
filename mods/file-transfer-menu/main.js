@@ -34,10 +34,10 @@ function items() {
   const text = selected(term);
   // Of any text: whether it names a file shows only when looked for.
   const url = webAddress(text);
-  const preview = url ? [["Preview", WEB, url]] : text ? [["Preview", TRANSFER, { terminal: target.terminal, preview: text }],
-    ...(target.terminal?.includes("/") ? [["Download this file", TRANSFER, { terminal: target.terminal, download: text }]] : [])] : [];
+  const preview = url ? [["Preview", WEB, url]] : text ? [["Preview", TRANSFER, { terminal: target.terminal, preview: text }]] : [];
+  const download = text && !url && target.terminal?.includes("/") ? [["Download this file", TRANSFER, { terminal: target.terminal, download: text }]] : [];
   return [
-    ...(reachable ? [...(term?.selection ? [["Copy", COPY]] : []), ...preview, ["Paste", PASTE], [null, LINE]] : text ? [...preview, [null, LINE]] : []),
+    ...(reachable ? [...preview, ...(term?.selection ? [["Copy", COPY]] : []), ...download, ["Paste", PASTE], [null, LINE]] : text ? [...preview, ...download, [null, LINE]] : []),
     ...(target.terminal?.includes("/")
       ? [["Send files…", TRANSFER, { terminal: target.terminal, action: "send" }], ["Download files…", TRANSFER, { terminal: target.terminal }], [null, LINE]]
       // On this computer there is nothing to transfer, but files to look at.

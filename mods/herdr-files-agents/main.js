@@ -1,6 +1,6 @@
 // The AI agents on the shown terminal's machine: which are installed or running, the instructions, skills and
 // hooks they start with, how much of their limits is used, and whether they can reach each other through herdr-core. The instructions can be
-// edited here. Nothing is changed before a button is pressed.
+// edited here. Props (optional): { machine: null for this computer, folder }, for another place than the shown terminal's. Nothing is changed before a button is pressed.
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
@@ -37,8 +37,9 @@ export default class Agents extends View {
     this.note = null;
     if (checking()) return;
     this.handle.focus();
-    this.on = machine();
-    this.cwd = focused()?.cwd ?? null;
+    const about = props();
+    this.on = about?.machine !== undefined ? about.machine : machine();
+    this.cwd = about?.folder || (focused()?.cwd ?? null);
     this.look(cx);
   }
 

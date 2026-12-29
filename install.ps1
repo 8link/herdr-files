@@ -72,7 +72,7 @@ function Wait-File($path) {
     }
 }
 
-# The tab bar's code with buttons (files in install\) added, or null if this Herdr's is different.
+# A file's code with parts (files in install\) added, or null if this Herdr's is different.
 function Add-Button($file, $from, [string[]]$buttons) {
     if (-not (Test-Path -LiteralPath $file)) { return $null }
     $code = (Read-Text $file).Replace("`r`n", "`n")
@@ -89,7 +89,11 @@ function Add-Button($file, $from, [string[]]$buttons) {
 }
 # The buttons' own code, which the tab bar has to have beside it.
 function Copy-ButtonFiles($from) {
-    foreach ($file in "herdr-files-disk\disk.js", "herdr-files-disk\disk-button.js", "herdr-files-agents\agents.js", "herdr-files-agents\agents-button.js") { Copy-Item -LiteralPath (Join-Path $from "mods\$file") -Destination (Join-Path $mods $bar) -Force }
+    foreach ($file in "herdr-files-disk\disk.js", "herdr-files-disk\disk-button.js", "herdr-files-disk\workspace.js", "herdr-files-agents\agents.js", "herdr-files-agents\agents-button.js") { Copy-Item -LiteralPath (Join-Path $from "mods\$file") -Destination (Join-Path $mods $bar) -Force }
+}
+# The menu's own code, which the sidebar has to have beside it.
+function Copy-MenuFiles($from) {
+    foreach ($file in "workspace.js", "space-menu.js") { Copy-Item -LiteralPath (Join-Path $from "mods\herdr-files-disk\$file") -Destination (Join-Path $mods $side) -Force }
 }
 
 # A commit as people know it.
@@ -113,6 +117,11 @@ function Install-Files($from, $version) {
     # Only ever change copies this script made.
     if ((Test-Path -LiteralPath (Join-Path $mods $bar)) -and -not (Has-Text $barFile 'mod: "file-transfer"')) {
         Fail "$(Join-Path $mods $bar) exists but is not from this installer (or a run was interrupted). Rename or delete it, then run this again"
+    }
+    $menuFile = Join-Path $mods "$side\menus.js"
+    $spacesFile = Join-Path $mods "$side\spaces.js"
+    if ((Test-Path -LiteralPath (Join-Path $mods $side)) -and -not ((Has-Text $menuFile "space-menu.js") -and (Has-Text $spacesFile "height: 400"))) {
+        Fail "$(Join-Path $mods $side) exists but is not from this installer (or a run was interrupted). Rename or delete it, then run this again"
     }
     if ((Test-Path -LiteralPath $layoutFile) -and -not (Has-Text $layoutFile '"file-transfer-menu"')) {
         Fail "$layoutFile exists but is not from this installer (or a run was interrupted). Rename or delete it, then run this again"
@@ -162,6 +171,29 @@ function Install-Files($from, $version) {
             else { Write-Host "Your copy of the tab bar was changed, so there is no Agents button. To get it, uninstall and install again." }
         }
     }
+
+    # The sidebar's list of spaces, with a few more items in its right-click menu.
+    $spaceMenu = $true
+    if (Test-Path -LiteralPath (Join-Path $mods $side)) { Copy-MenuFiles $from }
+    elseif ((Add-Button (Join-Path $mods "sheet-side\menus.js") $from "space-menu") -and (Add-Button (Join-Path $mods "sheet-side\spaces.js") $from "space-menu-size")) {
+        $r = Herdr @("do", "mod.clone", "--name", "sheet-side", "--as", $side)
+        if (-not $r.Ok) { Fail "cannot copy Herdr's sidebar: $($r.Output) $($r.Error)" }
+        Wait-File (Join-Path $mods "$side\mod.json")
+        Copy-MenuFiles $from
+        $menuCode = Add-Button $menuFile $from "space-menu"
+        $spacesCode = Add-Button $spacesFile $from "space-menu-size"
+        if (-not $menuCode -or -not $spacesCode) { Fail "cannot change the menu of the spaces; delete $(Join-Path $mods $side), then run this again" }
+        Save-Text $menuFile $menuCode
+        Save-Text $spacesFile $spacesCode
+    } else {
+        $spaceMenu = $false
+        Write-Host "This Herdr version's sidebar is different, so the right-click menu of a space stays as it is."
+    }
+    if ($spaceMenu -and -not (Herdr @("check", (Join-Path $mods $side))).Ok) {
+        $spaceMenu = $false
+        Write-Host "The copy of the sidebar does not load, so Herdr's own is used."
+    }
+
     if (-not (Test-Path -LiteralPath $layoutFile)) {
         $r = Herdr @("do", "layout.clone", (ConvertTo-Json -Compress @{ name = $layout; as = $new }))
         if (-not $r.Ok) { Fail "cannot copy the layout ${layout}: $($r.Output) $($r.Error)" }
@@ -173,6 +205,10 @@ function Install-Files($from, $version) {
     $uses = '("mod"\s*:\s*)"(sheet-tabs|sheet-tabs-herdr-files)"'
     $found = $text -cmatch $uses
     $text = $text -creplace $uses, ('${1}"' + $(if ($button) { $bar } else { "sheet-tabs" }) + '"')
+    # Only the list of spaces: the sidebar's other parts stay Herdr's own.
+    $sideNow = '"' + $(if ($spaceMenu) { $side } else { "sheet-side" }) + '"'
+    $text = $text -creplace '("mod"\s*:\s*)"sheet-side(?:-herdr-files)?"(\s*,\s*"props"\s*:\s*\{\s*"part"\s*:\s*"spaces")', ('${1}' + $sideNow + '${2}')
+    $text = $text -creplace '("props"\s*:\s*\{\s*"part"\s*:\s*"spaces"\s*\}\s*,\s*"mod"\s*:\s*)"sheet-side(?:-herdr-files)?"', ('${1}' + $sideNow)
     $menu = '("terminal_menu"\s*:\s*)("(?:[^"\\]|\\.)*"|null)'
     if ($text -cmatch $menu) { $text = $text -creplace $menu, '${1}"file-transfer-menu"' }
     else { $text = ([regex]'\{').Replace($text, "{`n  `"terminal_menu`": `"file-transfer-menu`",", 1) }
@@ -210,12 +246,13 @@ function Uninstall-Files {
         Get-ChildItem -LiteralPath $layouts -Filter "*-herdr-files.json" -File | Where-Object { Has-Text $_.FullName '"file-transfer-menu"' } | Remove-Item -Force
         # A layout of your own that uses the mods would break without them.
         foreach ($file in Get-ChildItem -LiteralPath $layouts -Filter "*.json" -File) {
-            if ((Read-Text $file.FullName) -cmatch '"(file-transfer|file-transfer-menu|herdr-files-disk|herdr-files-update|herdr-files-agents|sheet-tabs-herdr-files)"') {
+            if ((Read-Text $file.FullName) -cmatch '"(file-transfer|file-transfer-menu|herdr-files-disk|herdr-files-update|herdr-files-agents|sheet-tabs-herdr-files|sheet-side-herdr-files)"') {
                 Fail "$($file.FullName) uses these mods, so they were kept. Change it, then run this again"
             }
         }
     }
     if (Has-Text (Join-Path $mods "$bar\main.js") 'mod: "file-transfer"') { Remove-Item -LiteralPath (Join-Path $mods $bar) -Recurse -Force }
+    if (Has-Text (Join-Path $mods "$side\menus.js") "space-menu.js") { Remove-Item -LiteralPath (Join-Path $mods $side) -Recurse -Force }
     foreach ($name in "file-transfer", "file-transfer-menu", "herdr-files-disk", "herdr-files-update", "herdr-files-agents") {
         $folder = Join-Path $mods $name
         if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
@@ -224,6 +261,7 @@ function Uninstall-Files {
 }
 
 $bar = "sheet-tabs-herdr-files"
+$side = "sheet-side-herdr-files"
 $app = $env:HERDR_APP
 if (-not $app) {
     $command = Get-Command herdr-app -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1

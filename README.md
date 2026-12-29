@@ -58,18 +58,23 @@ are replaced, others stay. The sorting and window size are remembered.
 
 ### Right-click menu in the terminal
 
-**Copy** copies the selected text and shows only when text is selected. **Paste** pastes at the cursor.
-
-**Preview** shows when text is selected too. Select a path in the output, such as `src/app.js:120` from an AI agent, right-click it and choose
+**Preview**, at the top, shows when text is selected. Select a path in the output, such as `src/app.js:120` from an AI agent, right-click it and choose
 Preview: the file opens on your computer. If there is no such file, a small window says **File not found** and closes by itself.
 
-**Download this file**, below it, saves the file or folder on your computer instead: choose where to, and the window closes when it is done.
+**Copy** copies the selected text. **Paste** pastes at the cursor.
+
+**Download this file** saves the file or folder on your computer instead: choose where to, and the window closes when it is done.
 
 - Paths are looked for from the terminal's folder, then from the top of its git repository.
 - Quotes, brackets and line numbers around the path don't matter, nor does a path broken over two rows.
 - If the path is a folder, the files window opens there.
 - A web address, such as `http://192.168.1.20:8080`, opens in the browser on your computer. `localhost` there means your computer, not the server.
 - If the program in the terminal takes the mouse, hold Shift to select and to right-click.
+
+### Right-click menu of a space
+
+Right-click a space in the sidebar's **Spaces** list for **Transfer files…** (**Browse files…** on your own computer), **Disk space** and
+**AI agents**. They are about the space you click, which need not be the one shown.
 
 ### Right-click menu in the window
 
@@ -213,18 +218,19 @@ Everything is in Herdr's own folder, `~/.config/herdr-app` (on Windows too):
 - `mods/herdr-files-agents`: the AI agents window.
 - `mods/file-transfer-menu`: the terminal's right-click menu with file transfer and Preview added.
 - `mods/sheet-tabs-herdr-files`: a copy of Herdr's tab bar with the Transfer, Disk and Agents buttons.
+- `mods/sheet-side-herdr-files`: a copy of Herdr's sidebar with more items in the menu of a space. Only the **Spaces** list uses it.
 - `layouts/<your layout>-herdr-files.json`: a copy of your layout that uses these. It is switched on.
 
 Your own layout is not changed; switch back to it in Settings at any time.
 
-The copied tab bar, menu and layout don't follow Herdr's updates. To rebuild them, uninstall and install again.
-If a new Herdr version has a different tab bar, the installer says so and leaves the button out; the right-click menu and the command palette still work.
+The copied tab bar, sidebar, menu and layout don't follow Herdr's updates. To rebuild them, uninstall and install again.
+If a new Herdr version has a different tab bar or sidebar, the installer says so and leaves out the buttons or the menu items; the right-click menu and the command palette still work.
 
 For only the window and the command palette entry, copy `mods/file-transfer` into Herdr's `mods` folder and skip the installer.
 
 ## Uninstall
 
-With the app open. This switches back to your own layout and removes the seven items above.
+With the app open. This switches back to your own layout and removes the eight items above.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/8link/herdr-files/main/install.sh | sh -s -- --uninstall

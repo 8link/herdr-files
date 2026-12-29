@@ -1,11 +1,13 @@
 // How full the disks of the shown workspace's machine are, and which folders take the space.
+// Props (optional): { space: an id }, for another workspace than the shown one.
 // The disks show at once. Measuring folders takes time, so only a button starts it.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, closeOverlay, openOverlay, theme, settings, checking } from "herdr";
 import { diskOf, disksOf, measure, inside, projectFolder, sizeText, isLow } from "./disk.js";
-import { workspace, diskHost } from "./disk-button.js";
+import { diskHost } from "./disk-button.js";
+import { workspace } from "./workspace.js";
 
 const message = (e) => String(e?.message ?? e);
 // What was measured, by machine and folder: { found, at }. Kept while Herdr runs, as it took time.
@@ -24,7 +26,7 @@ export default class DiskSpace extends View {
     this.error = null;
     if (checking()) return;
     this.handle.focus();
-    this.place = workspace();
+    this.place = workspace(props()?.space);
     if (!this.place) { this.error = "Open a workspace first."; return; }
     this.readDisks(cx);
     cx.spawn(async (cx) => {
