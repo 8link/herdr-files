@@ -1,6 +1,10 @@
 # herdr-files
 
-Copy files between your computer and the SSH server your [Herdr](https://github.com/herdrdev/herdr-app) terminal is on.
+> **You need Herdr for this.** herdr-files is an add-on for [Herdr](https://herdr.dev), a free desktop app for terminals and AI agents.
+> It does not work on its own. Get Herdr first: [github.com/herdrdev/herdr-app](https://github.com/herdrdev/herdr-app#install).
+> herdr-files is not made by the Herdr team.
+
+Copy files between your computer and the SSH server your Herdr terminal is on.
 The window opens in the terminal's folder. For a terminal on your own computer it shows your own files.
 
 ![The transfer window with two folders ticked](docs/screenshot.png)
@@ -14,11 +18,9 @@ The window opens in the terminal's folder. For a terminal on your own computer i
 - Type or paste a path to go straight to a folder or file.
 - Sort by name, date or size.
 
-It is an add-on for the Herdr desktop app and is not made by the Herdr team.
-
 ## Install
 
-Do this on the computer where you use the Herdr app, **with the app open**.
+[Install Herdr](https://github.com/herdrdev/herdr-app#install) if you don't have it. Then do this on the computer where you use it, **with the app open**.
 
 **Linux, macOS, and the Linux app inside WSL**
 
@@ -57,6 +59,8 @@ are replaced, others stay. The sorting and window size are remembered.
 
 ### Right-click menu in the terminal
 
+![The right-click menu in the terminal, with a path selected](docs/terminal-menu.png)
+
 **Preview**, at the top, shows when text is selected. Select a path in the output, such as `src/app.js:120` from an AI agent, right-click it and choose
 Preview: the file opens on your computer. If there is no such file, a small window says **File not found** and closes by itself.
 
@@ -71,6 +75,8 @@ Preview: the file opens on your computer. If there is no such file, a small wind
 - If the program in the terminal takes the mouse, hold Shift to select and to right-click.
 
 ### Right-click menu of a space
+
+![The right-click menu of a space](docs/space-menu.png)
 
 Right-click a space in the sidebar's **Spaces** list for **Transfer files…** (**Browse files…** on your own computer), **Disk space** and
 **AI agents**. They are about the space you click, which need not be the one shown.
