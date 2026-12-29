@@ -6,7 +6,7 @@ import { execFile, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import { join } from "node:path";
-import { listFolder, whatIs, suggest, rename, remove, makeFolder, looksLikeText, copyHere, addressPath, parentOf, nameStart } from "../mods/file-transfer/transfer.js";
+import { listFolder, whatIs, suggest, rename, remove, makeFolder, looksLikeText, copyHere, readStart, addressPath, parentOf, nameStart } from "../mods/file-transfer/transfer.js";
 
 const skip = spawnSync("pwsh", ["-v"]).status !== 0 && "no pwsh";
 const root = fs.mkdtempSync(join(os.tmpdir(), "hf-win-"));
@@ -58,6 +58,9 @@ test("renames, copies and deletes", { skip }, async () => {
   await assert.rejects(makeFolder(host, null, d, "c.txt"), /already taken/);
   await remove(host, null, [join(d, "new [1] it's")], true);
   await copyHere(host, join(d, "c.txt"), join(d, "copy"));
+  const start = await readStart(host, null, join(d, "copy"), 4);
+  assert.deepEqual([start.size, start.bytes.toString()], [10, "a it"]);
+  assert.equal((await readStart(host, null, join(d, "copy"), 400)).bytes.toString(), "a it's.txt");
   assert.equal(fs.readFileSync(join(d, "copy"), "utf8"), "a it's.txt");
   fs.writeFileSync(join(d, "bin"), "a\0b");
   assert.deepEqual([await looksLikeText(host, null, join(d, "bin")), await looksLikeText(host, null, join(d, "copy"))], [false, true]);

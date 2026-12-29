@@ -11,6 +11,8 @@
 // once complete, so a failed or cancelled copy never leaves a half-written file
 // under the real name, and nobody else can tamper with it on a shared machine.
 
+import { Buffer } from "buffer";
+
 export class Cancelled extends Error {
   constructor() { super("Cancelled"); }
 }
@@ -520,10 +522,21 @@ a=$(head -c 8192 < "$1" | wc -c) && b=$(head -c 8192 < "$1" | LC_ALL=C tr -d '\\
   return r.stdout.trim() === "text";
 }
 
-/** Copies a file of this computer into a preview folder. */
+/** The first `limit` bytes of a file on a machine, 4 MB at most: { size, bytes }, with the size of the whole file. */
+export async function readStart(host, on, path, limit) {
+  const r = check(onWindows(host, on)
+    ? await tryPowershell(host, `$f = [IO.File]::Open(${quote(path)}, 'Open', 'Read', 'ReadWrite'); try { $b = New-Object byte[] ${limit}; $n = 0; while ($n -lt ${limit} -and ($r = $f.Read($b, $n, ${limit} - $n)) -gt 0) { $n += $r }; [string]$f.Length } finally { $f.Close() }
+[Convert]::ToBase64String($b, 0, $n)`, 120000)
+    : await sh(host, on, 's=$(wc -c < "$1") && echo $s && head -c "$2" < "$1" | base64', [path, String(limit)], 120000), "Cannot read this file");
+  const end = r.stdout.indexOf("\n"), bytes = Buffer.from(r.stdout.slice(end + 1).replace(/\s+/g, ""), "base64");
+  return { size: Math.max(Number(r.stdout.slice(0, end)) || 0, bytes.length), bytes };
+}
+
+/** Copies a file of this computer into a folder of ours. */
 export async function copyHere(host, from, to) {
   check(host.windows
-    ? await tryPowershell(host, `[IO.File]::Copy(${quote(from)}, ${quote(to)})`, 600000)
+    // Not read-only as the original may be, or it could not be deleted.
+    ? await tryPowershell(host, `[IO.File]::Copy(${quote(from)}, ${quote(to)}); [IO.File]::SetAttributes(${quote(to)}, 'Normal')`, 600000)
     : await sh(host, null, 'cat < "$1" > "$2"', [from, to], 600000), "Cannot copy this file");
 }
 

@@ -7,6 +7,7 @@ The window opens in the terminal's folder. For a terminal on your own computer i
 
 - Send and download files and whole folders, with a progress bar.
 - See how full the server's disks are, and which folders take the space.
+- View images, Markdown and text in a window of their own, with a double-click.
 - Preview a remote file in your own apps, also straight from a path in the terminal.
 - See whether your AI agents can reach each other through Herdr, and connect them.
 - Rename and delete files and folders, make new folders, or copy paths.
@@ -42,6 +43,7 @@ Click a terminal, then **Transfer** in the tab bar. Or right-click the terminal 
 | To | Do this |
 | --- | --- |
 | Open a folder | Click it. `..` goes one folder up, **Home** to the workspace's project: where its first terminal is, or the top of that git repository. |
+| View a file | Double-click it. |
 | Go to a path | Click the address (or Ctrl+L), type or paste the path, press Enter. A file opens as a preview. |
 | Download | Tick files and folders, then **Download**. Or right-click one. |
 | Send | Drop files and folders on the window. Or **Send…** (Windows and macOS: **Send files…**, **Send folder…**). |
@@ -104,6 +106,20 @@ Delete is final here too: files don't go to the trash.
 
 While you type, matching folders and files show below. **Tab** completes the name, the arrow keys choose another one, Enter opens it.
 A path can start with `/`, with `~` for your home folder on the server, or with neither, from the folder shown.
+
+### Viewer
+
+![A Markdown file in the viewer](docs/viewer.png)
+
+Double-click a file to see it inside Herdr. **Preview** and **Download…** are there too.
+
+- **Images**: JPG, PNG, GIF, BMP and WebP, up to 16 MB, which is Herdr's own limit. **Actual size** shows them unshrunk.
+- **Markdown** with its formatting. Links to other files open in the same window, web links in your browser.
+  Pictures inside the text may not show.
+- **Text**: TXT, logs, scripts, settings and any other text. Of a long one the first 1 MB is shown.
+
+Text and Markdown are only kept in memory. An image has to be a file for Herdr to show it, so a copy is made in
+`~/.config/herdr-app/data/herdr-files-view` and deleted a few seconds later. PDF and other types have no viewer; use **Preview**.
 
 ### Preview
 

@@ -1,18 +1,22 @@
 // Sends files to, and downloads files from, the machine a terminal runs on.
 // For a terminal on this computer it shows this computer's files, with nothing to transfer.
-// Props (all optional): { terminal: "machine/t7", action: "send", folder: "/srv", preview: "src/a.js:12" }.
+// Props (all optional): { terminal: "machine/t7", action: "send", folder: "/srv", preview: "src/a.js:12", view: "/srv/a.png" }.
 // With `preview` or `download`, text that names a file, it only does that with the file, in a small window.
+// With `view`, a full path, it is a window that shows this file.
 // Without a terminal it uses the focused one.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { exec, hc, panes, spaces, terminals, focused, pickFiles, pickFolder, props, closeOverlay, openOverlay, theme, window, settings, home, shared, setShared, notify, checking } from "herdr";
+import { v_flex, h_flex, InputState, Input, EditorState } from "gpui-base";
+import { exec, hc, panes, spaces, terminals, focused, pickFiles, pickFolder, props, closeOverlay, openOverlay, theme, window, settings, home, appHome, shared, setShared, notify, checking } from "herdr";
 import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, freePaths, baseName, joinPath, badLocalName, guestPaths, onWindowsDisk, rename, remove, makeFolder, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, openPreviews, dropPreview, addressPath, nameStart, parentOf, pathsIn, firstPath, projectFolder, copyHere, unquoted, whatIs, suggest, sortEntries, sizeText, dateText, LIST_LIMIT } from "./transfer.js";
+import { language, look } from "./view.js";
+import { renderViewer } from "./viewer.js";
+import { newImageFolder, dropImageFolder, sweepImages } from "./images.js";
 
 const message = (e) => String(e?.message ?? e);
 const LAST_FOLDER = "file-transfer.folder", SORT = "file-transfer.sort";
 const SORTS = [["name", "Name"], ["modified", "Date"], ["size", "Size"]];
-const SIZE = "file-transfer.size", START_SIZE = { width: 760, height: 640 }, LEAST = { width: 460, height: 400 };
+const SIZE = "file-transfer.size", VIEW_SIZE = "file-transfer.view-size", START_SIZE = { width: 760, height: 640 }, LEAST = { width: 460, height: 400 };
 const zoom = () => Number(settings()?.zoom) || 1;
 // Any size, made to fit in Herdr's window. (`window` here is Herdr's, not the global one.)
 const fitting = (size) => {
@@ -47,14 +51,19 @@ export default class FileTransfer extends View {
     this.local = null;        // our own picker for this computer, while it shows
     this.note = null;         // where the last files went
     this.quick = null;        // { name, missing, from } while only previewing or downloading what was selected
+    this.viewing = null;      // { path, name, … } while this window shows a file, see `show`
+    this.clicked = null;      // the entry last clicked, to know a double-click on it
     if (checking()) return;
     this.handle.focus();
     // Tab moves the keyboard to the next field unless something further in has its own use for it.
     cx.bind_keys([{ keystroke: "tab", action: "file_transfer_complete", context: "FileTransferAddress" }]);
     // `shown`: another terminal shown in the focused pane for now.
     const f = focused(), terminal = props()?.terminal ?? f?.shown ?? f?.terminal;
+    this.terminal = terminal;
     const slash = terminal?.indexOf("/") ?? -1;
     this.on = slash > 0 ? terminal.slice(0, slash) : null;
+    cx.spawn(async () => { await sweepImages(); });
+    if (props()?.view) return this.show(props().view, cx);
     // Home: where the space's first terminal is now, the folder Herdr names the space after. The
     // folder a space has on record is only where the terminal focused when it was made was, often
     // another project. Empty is the machine's home folder, which is also where relative paths start.
@@ -445,6 +454,69 @@ export default class FileTransfer extends View {
     });
   }
 
+  // Shows a file in this window: { path, name, kind, size, text, cut, image, editor, source, folder, actual }.
+  // `source` is an image's copy, as Herdr can only show one from its own folder.
+  show(path, cx) {
+    const old = this.viewing, view = this.viewing = { path, name: baseName(path, this.windows) };
+    const now = () => this.viewing === view;
+    this.folder = { path: parentOf(path, this.windows) ?? path, entries: [{ kind: "f", name: view.name, size: null, modified: null }], limited: false };
+    this.error = this.note = null;
+    this.rows = [];
+    this.busy = "Opening…";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        await this.forget(old);
+        const host = this.host(cx), found = await look(host, this.on, path, view.name);
+        if (!now()) return;
+        Object.assign(view, found);
+        this.folder.entries[0].size = found.size;
+        if (found.kind === "text") {
+          const t = theme();
+          view.editor = EditorState.new({ value: found.text, language: language(view.name), readonly: true, folding: false, soft_wrap: true,
+            syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
+        } else if (found.kind === "image") {
+          view.folder = await newImageFolder(appHome(), window()?.platform === "windows");
+          const [to] = host.wsl ? await guestPaths(host, [view.folder.file]) : [view.folder.file];
+          if (!this.on) await copyHere(host, path, to);
+          else {
+            const [done] = await this.run("download", [{ name: view.name, from: path, to, replace: false, size: found.size }], cx);
+            this.rows = [];
+            if (view.stopped) {
+              await this.forget(view);
+              return closeOverlay(props().overlay);
+            }
+            if (!done.ok) throw new Error(done.error);
+          }
+          if (!now()) return this.forget(view);
+          view.source = view.folder.source;
+        }
+      } catch (e) { if (now()) this.error = message(e); }
+      if (!now()) return;
+      this.busy = null;
+      cx.notify();
+      if (!view.folder) return;
+      // Herdr keeps an image it has shown in memory, so the copy can go. It doesn't say when it has read it.
+      if (view.source) await cx.sleep(3000);
+      await dropImageFolder(view.folder);
+    });
+  }
+
+  // Frees what a shown file took.
+  async forget(view) {
+    view?.editor?.release();
+    if (view?.folder) await dropImageFolder(view.folder);
+  }
+
+  // A link in a shown text: a web address, or another file beside this one.
+  follow(url, cx) {
+    if (/^(https?|mailto):/i.test(url)) return cx.open_url(url);
+    if (/^[a-z][a-z0-9+.-]+:/i.test(url) || this.busy || this.job) return;
+    let path = url.replace(/[?#].*$/s, "");
+    try { path = decodeURIComponent(path); } catch { /* as it is */ }
+    if (path) this.show(addressPath(path, this.folder.path, this.windows), cx);
+  }
+
   // Copies the file to a temporary folder and opens it with this computer's app for it.
   async showPreview(file, cx) {
     this.busy = "Preparing the preview…";
@@ -544,6 +616,7 @@ export default class FileTransfer extends View {
     this.busy = null;
     cx.notify();
     try {
+      if (this.on) this.machine ??= await findMachine(this.host(cx), this.on);
       const results = await transfer(this.host(cx), this.machine, direction, files, this.job, (i, change) => {
         // A redraw repaints the whole window, so only when something changed.
         const row = this.rows[i];
@@ -579,11 +652,16 @@ export default class FileTransfer extends View {
   // Closed some other way (app quit, layout switch): stop scp. A temporary
   // .herdr-part-… folder may stay behind; nothing is left under a real name.
   async close(cx) {
+    const view = this.viewing;
+    this.viewing = null;
     if (this.job) await abandon(this.host(cx), this.job);
+    await this.forget(view);
   }
 
   leave(cx) {
     if (this.quick && this.job) { this.quick.stopped = true; this.stop(cx); }
+    // An image still on its way: closed once the copying has cleaned up, see `show`.
+    else if (this.viewing?.folder && !this.viewing.source && this.job) { this.viewing.stopped = true; this.stop(cx); }
     else if (this.menu) this.menu = null;
     else if (this.address) this.closeAddress();
     else if (this.question) this.question.answer(false);
@@ -592,6 +670,8 @@ export default class FileTransfer extends View {
     else return closeOverlay(props().overlay);
     cx.notify();
   }
+
+  get sizeKey() { return this.viewing ? VIEW_SIZE : SIZE; }
 
   // Herdr's windows have no resizing of their own, but are as big as what is in them.
   resize(e, cx) {
@@ -619,8 +699,22 @@ export default class FileTransfer extends View {
     const s = this.sizing;
     if (!s) return;
     this.sizing = null;
-    if (s.size !== s.start) setShared(SIZE, s.size);
+    if (s.size !== s.start) setShared(this.sizeKey, s.size);
     cx.notify();
+  }
+
+  // A double-click on a file shows it in a window of its own. Its first click has selected it.
+  click(entry, click, cx) {
+    const select = Boolean(click?.modifiers?.control || click?.modifiers?.platform), again = (click?.click_count ?? 1) > 1 && !select;
+    if (!again) {
+      this.clicked = entry;
+      return this.toggle(entry, select, cx);
+    }
+    // The second click on a folder may land on what is in it.
+    if (this.clicked !== entry || entry.kind !== "f") return;
+    this.toggle(entry, true, cx);
+    if (this.local || click.click_count !== 2) return;
+    openOverlay({ mod: "file-transfer", kind: "window", key: "herdr-files-view", props: { terminal: this.terminal, view: this.path(entry.name) } });
   }
 
   // A click on a file selects it, on a folder opens it. `select`: a click on its box, or with Ctrl.
@@ -638,7 +732,7 @@ export default class FileTransfer extends View {
   }
 
   render(_cx) {
-    const t = theme(), size = this.sizing ? this.sizing.size : fitting(shared(SIZE));
+    const t = theme(), size = this.sizing ? this.sizing.size : fitting(shared(this.sizeKey));
     const grip = (edge) => div().id(`ft-size-${edge}`).absolute().on_mouse_down("left", (e, cx) => {
       cx.stop_propagation();
       this.sizing = { edge, from: e.position, start: size, size, centred: null };
@@ -670,7 +764,7 @@ export default class FileTransfer extends View {
         .when(idle && !local && usable(e), (el) => el.on_mouse_down("right", () => { this.menu = { entry: e, x: 0, y: 0, at: -1 }; }))
         .when(!usable(e), (el) => el.opacity(0.45))
         .when(usable(e) && !this.menu, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
-        .when(usable(e), (el) => el.on_click((click, cx) => this.toggle(e, Boolean(click?.modifiers?.control || click?.modifiers?.platform), cx)))
+        .when(usable(e), (el) => el.on_click((click, cx) => this.click(e, click, cx)))
         // Wider than it looks, so that it is easy to hit.
         .child(h_flex().id(`pick-${e.name}`).w(24).h(28).ml(-4).flex_none().items_center().justify_center()
           .when(usable(e) && local?.kind !== "folder", (el) => el.on_click((_e, cx) => { cx.stop_propagation(); this.toggle(e, true, cx); })
@@ -718,7 +812,22 @@ export default class FileTransfer extends View {
           .child(div().w(width - 32).h(8).rounded(4).bg(t.hover).child(div().h(8).w(Math.max(8, (width - 32) * progress.share)).rounded(4).bg(t.accent))));
     }
 
-    return v_flex().id("file-transfer").track_focus(this.handle).relative().w(size.width).h(size.height).flex_none().p(16).gap(10).bg(t.popover).text_size(13).text_color(t.foreground)
+    const grips = (el) => el
+      .on_window_mouse_move((e, cx) => {
+        if (this.sizing) return this.resize(e, cx);
+        // Herdr's own window may have changed size, which redraws nothing here.
+        const now = fitting(shared(this.sizeKey));
+        if (now.width !== size.width || now.height !== size.height) cx.notify();
+      })
+      .when(Boolean(this.sizing), (el) => el.on_window_mouse_up("left", (_e, cx) => this.endResize(cx)))
+      .child(grip("right").top(0).right(0).w(6).h(size.height).cursor_ew_resize())
+      .child(grip("bottom").left(0).bottom(0).h(6).w(size.width).cursor_ns_resize())
+      .child(grip("corner").right(0).bottom(0).size(16).cursor_nwse_resize()
+        .child(div().absolute().right(4).bottom(4).size(7).border_r_2().border_b_2().border_color(t.dim)));
+
+    if (this.viewing && !local && !question) return grips(renderViewer(this, { t, size, button, hold, progress }));
+
+    return grips(v_flex().id("file-transfer").track_focus(this.handle).relative().w(size.width).h(size.height).flex_none().p(16).gap(10).bg(t.popover).text_size(13).text_color(t.foreground)
       .on_mouse_down("right", (e, cx) => {
         if (!this.menu || !e.local_position || !e.bounds) return;
         cx.stop_propagation();
@@ -804,7 +913,7 @@ export default class FileTransfer extends View {
         .child(div().w(size.width - 32).h(8).rounded(4).bg(t.hover)
           .child(div().h(8).w(Math.max(8, (size.width - 32) * progress.share)).rounded(4).bg(t.accent)))))
       .child(h_flex().flex_none().items_center().gap(8)
-        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(local ? (local.kind === "files" ? "Tick what to send" : "Open the folder to save in") : question ? "" : this.busy ?? (this.job ? "" : this.folder ? "Tick files and folders, right-click for more" : "")))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(local ? (local.kind === "files" ? "Tick what to send" : "Open the folder to save in") : question ? "" : this.busy ?? (this.job ? "" : this.folder ? "Double-click a file to view it, right-click for more" : "")))
         .when(Boolean(this.job), (el) => el.child(button("ft-stop", "Stop", true, false, (cx) => this.stop(cx))))
         .when(Boolean(local), (el) => el
           .child(button("ft-back", "Cancel", true, false, () => local.resolve(null)))
@@ -814,18 +923,7 @@ export default class FileTransfer extends View {
           .children(window()?.platform === "linux"
             ? [button("ft-send", "Send…", idle, false, (cx) => this.pickAndSend(cx))]
             : [button("ft-send", "Send files…", idle, false, (cx) => this.pickAndSend(cx)), button("ft-send-folder", "Send folder…", idle, false, (cx) => this.pickAndSend(cx, "folders"))])
-          .child(button("ft-download", this.selected.size ? `Download ${this.selected.size}…` : "Download…", idle && this.selected.size > 0, true, (cx) => this.download(cx)))))
-      .on_window_mouse_move((e, cx) => {
-        if (this.sizing) return this.resize(e, cx);
-        // Herdr's own window may have changed size, which redraws nothing here.
-        const now = fitting(shared(SIZE));
-        if (now.width !== size.width || now.height !== size.height) cx.notify();
-      })
-      .when(Boolean(this.sizing), (el) => el.on_window_mouse_up("left", (_e, cx) => this.endResize(cx)))
-      .child(grip("right").top(0).right(0).w(6).h(size.height).cursor_ew_resize())
-      .child(grip("bottom").left(0).bottom(0).h(6).w(size.width).cursor_ns_resize())
-      .child(grip("corner").right(0).bottom(0).size(16).cursor_nwse_resize()
-        .child(div().absolute().right(4).bottom(4).size(7).border_r_2().border_b_2().border_color(t.dim)))
+          .child(button("ft-download", this.selected.size ? `Download ${this.selected.size}…` : "Download…", idle && this.selected.size > 0, true, (cx) => this.download(cx))))))
       // A press below the address ends its editing.
       .when(Boolean(address), (el) => el.child(div().id("ft-address-back").absolute().top(ADDRESS_END).left(0).w(size.width).h(size.height - ADDRESS_END)
         .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.closeAddress(); cx.notify(); })
