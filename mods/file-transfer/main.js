@@ -734,29 +734,29 @@ export default class FileTransfer extends View {
     cx.notify();
   }
 
-  // A double-click on a file shows it in a window of its own. Its first click has selected it.
+  // A click selects. A double-click opens a folder, and shows a file in a window of its own.
   click(entry, click, cx) {
     const select = Boolean(click?.modifiers?.control || click?.modifiers?.platform), again = (click?.click_count ?? 1) > 1 && !select;
     if (!again) {
       this.clicked = entry;
-      return this.toggle(entry, select, cx);
+      return this.toggle(entry, cx);
     }
-    // The second click on a folder may land on what is in it.
-    if (this.clicked !== entry || entry.kind !== "f") return;
-    this.toggle(entry, true, cx);
-    if (this.local || click.click_count !== 2) return;
+    // After a folder has opened, a further click may land on what is in it.
+    if (this.clicked !== entry) return;
+    this.toggle(entry, cx);
+    if (click.click_count !== 2) return;
+    if (entry.kind === "d") return this.local ? this.openLocal(joinPath(this.local.folder.path, entry.name, false), cx) : this.open(this.path(entry.name), cx);
+    if (this.local) return;
     openOverlay({ mod: "file-transfer", kind: "window", key: "herdr-files-view", props: { terminal: this.terminal, view: this.path(entry.name) } });
   }
 
-  // A click on a file selects it, on a folder opens it. `select`: a click on its box, or with Ctrl.
-  toggle(entry, select, cx) {
+  // Selects an entry, or no longer.
+  toggle(entry, cx) {
     if (this.local) {
-      const { kind, folder, chosen } = this.local;
-      if (entry.kind === "d" && !select) return this.openLocal(joinPath(folder.path, entry.name, false), cx);
+      const { kind, chosen } = this.local;
       if (kind === "files" && entry.kind !== "o" && !chosen.delete(entry.name)) chosen.add(entry.name);
       return cx.notify();
     }
-    if (entry.kind === "d" && !select) return this.open(this.path(entry.name), cx);
     if (entry.kind === "o") return;
     if (!this.selected.delete(entry.name)) this.selected.add(entry.name);
     cx.notify();
@@ -810,7 +810,7 @@ export default class FileTransfer extends View {
         .when(usable(e), (el) => el.on_click((click, cx) => this.click(e, click, cx)))
         // Wider than it looks, so that it is easy to hit.
         .child(h_flex().id(`pick-${e.name}`).w(24).h(28).ml(-4).flex_none().items_center().justify_center()
-          .when(usable(e) && local?.kind !== "folder", (el) => el.on_click((_e, cx) => { cx.stop_propagation(); this.toggle(e, true, cx); })
+          .when(usable(e) && local?.kind !== "folder", (el) => el.on_click((_e, cx) => { cx.stop_propagation(); this.toggle(e, cx); })
             .child(h_flex().size(14).items_center().justify_center().rounded(4).border_1().border_color(on ? t.accent : t.input).bg(on ? t.accent : t.background)
               .when(on, (el) => el.child(svg("mods/file-transfer/check.svg").size(10).text_color(t.background))))))
         .child(div().id(`icon-${e.name}`).flex_none().when(e.kind === "f" && !local, (el) => el.tooltip(hint(e))).child(icon(e, Boolean(local))))
@@ -930,7 +930,7 @@ export default class FileTransfer extends View {
         // After an entry's own handler, so only where there is none.
         .when(idle && !local, (el) => el.on_mouse_down("right", () => { this.menu ??= { entry: null, x: 0, y: 0, at: -1 }; }))
         .when(parent !== null, (el) => el.child(h_flex().id("ft-parent").h(28).flex_none().px(8).gap(8).items_center().rounded(7)
-          .accessibility_label("Parent folder").cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => go(parent, cx))
+          .accessibility_label("Parent folder").cursor_pointer().hover((s) => s.bg(t.hover)).on_click((click, cx) => { if (click?.click_count === 2) go(parent, cx); })
           .child(div().w(20).flex_none())
           .child(svg("mods/file-transfer/folder.svg").size(16).flex_none().text_color(t.accent))
           .child(div().flex_1().child(".."))))
@@ -956,7 +956,7 @@ export default class FileTransfer extends View {
         .child(div().w(size.width - 32).h(8).rounded(4).bg(t.hover)
           .child(div().h(8).w(Math.max(8, (size.width - 32) * progress.share)).rounded(4).bg(t.accent)))))
       .child(h_flex().flex_none().items_center().gap(8)
-        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(local ? (local.kind === "files" ? "Tick what to send" : "Open the folder to save in") : question ? "" : this.busy ?? (this.job ? "" : this.folder ? "Double-click a file with a colored icon to view it, right-click for more" : "")))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(local ? (local.kind === "files" ? "Click what to send, double-click opens a folder" : "Double-click opens a folder, Save here saves in the one shown") : question ? "" : this.busy ?? (this.job ? "" : this.folder ? "Double-click opens a folder or a file with a colored icon, right-click for more" : "")))
         .when(Boolean(this.job), (el) => el.child(button("ft-stop", "Stop", true, false, (cx) => this.stop(cx))))
         .when(Boolean(local), (el) => el
           .child(button("ft-back", "Cancel", true, false, () => local.resolve(null)))
