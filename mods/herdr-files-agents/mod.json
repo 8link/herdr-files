@@ -3,6 +3,6 @@
   "title": "AI agents",
   "overlay": { "kind": "window" },
   "palette": [
-    { "title": "AI agents: check that they can talk through Herdr", "command": "mod.open", "args": { "name": "herdr-files-agents" }, "words": "claude codex grok opencode hermes herdr-core hc skill integration connect", "group": "Agents" }
+    { "title": "AI agents: files, skills, hooks and connections", "command": "mod.open", "args": { "name": "herdr-files-agents" }, "words": "instructions CLAUDE.md AGENTS.md skills hooks claude codex grok opencode hermes herdr-core hc skill integration connect", "group": "Agents" }
   ]
 }

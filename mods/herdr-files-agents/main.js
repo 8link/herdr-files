@@ -1,13 +1,17 @@
-// Shows whether the AI agents on the shown terminal's machine know how to reach each other
-// through herdr-core, and sets that up. Nothing is changed before a button is pressed.
+// The AI agents on the shown terminal's machine: which are installed or running, the instructions, skills and
+// hooks they start with, and whether they can reach each other through herdr-core. The instructions can be
+// edited here. Nothing is changed before a button is pressed.
 
-import { View, div } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
-import { props, closeOverlay, theme, settings, checking, shared, setShared } from "herdr";
-import { agentsOf, connect, disconnect, isReady, RULE } from "./agents.js";
+import { View, div, svg, image } from "gpui-kit";
+import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
+import { props, closeOverlay, theme, settings, checking, setShared, focused, terminals } from "herdr";
+import { connect, disconnect, isReady, hasRule, save, canSave, RULE } from "./agents.js";
+import { inventory, sessionsOf } from "./inventory.js";
 import { machine, agentsHost, CHANGED } from "./agents-button.js";
 
-const MONO = "Geist Mono";
+const MONO = "Geist Mono", SIDE = 236;
+const message = (e) => String(e?.message ?? e);
+const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 function about(a) {
   if (a.server === "on") return ["All its terminals share one background server, so Herdr takes them for a single one.", "Messages and helpers then belong to the wrong terminal."];
@@ -21,13 +25,17 @@ function about(a) {
 export default class Agents extends View {
   init(_props, cx) {
     this.handle = cx.focus_handle();
-    this.agents = null;
+    this.found = null;        // from inventory()
+    this.at = null;           // the shown agent's id, or "links" for how they reach each other
+    this.tab = "instructions";
+    this.file = null;         // the open file: { path, name, old, first, crlf, bom, editor, fixed, dirty, asking, clash }
     this.busy = null;
     this.error = null;
     this.note = null;
     if (checking()) return;
     this.handle.focus();
     this.on = machine();
+    this.cwd = focused()?.cwd ?? null;
     this.work(cx, "Looking…", async () => {});
   }
 
@@ -37,17 +45,19 @@ export default class Agents extends View {
     Object.assign(this, { busy, error: null, note: null });
     cx.notify();
     cx.spawn(async (cx) => {
-      const failed = (e) => { this.error ??= String(e?.message ?? e); };
+      const failed = (e) => { this.error ??= message(e); };
       let note = null;
       try { note = await action(); } catch (e) { failed(e); }
-      try { this.agents = await agentsOf(agentsHost(), this.on); } catch (e) { failed(e); }
+      try { this.found = await inventory(agentsHost(), this.on, this.cwd); } catch (e) { failed(e); }
       if (!this.error) this.note = note ?? null;
+      this.at ??= this.missing ? "links" : this.found?.agents[0]?.id ?? null;
       this.busy = null;
       cx.notify();
-      // Herdr places a window by the size it had when last drawn, and this one has just grown.
-      for (let i = 0; i < 2; i++) { await cx.sleep(40); cx.notify(); }
     });
   }
+
+  get linked() { return (this.found?.agents ?? []).map((a) => a.setup && { ...a.setup, id: a.id }).filter(Boolean); }
+  get missing() { return this.linked.some((a) => !a.skill || a.rule === false || a.server === "on"); }
 
   connect(cx) {
     this.work(cx, "Connecting…", async () => {
@@ -63,48 +73,215 @@ export default class Agents extends View {
     });
   }
 
+  // From the home folder where it is in there.
+  short(path) {
+    const home = this.found?.home;
+    if (home && path.startsWith(`${home}/`)) return `~${path.slice(home.length)}`;
+    return /^[a-z]:\//i.test(path) ? path.replaceAll("/", "\\") : path;
+  }
+
+  // Opens a file on the right. `make`: it isn't there yet. `fixed`: only to look at.
+  open(cx, path, { make = false, fixed = false } = {}) {
+    if (this.busy) return;
+    Object.assign(this, { busy: "Opening…", error: null, note: null });
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const host = agentsHost(), text = await host.read(path, { on: this.on });
+        if (text === null && !make) throw new Error(`${this.short(path)} is not there any more`);
+        const old = text ?? undefined, bom = old?.startsWith("\ufeff") ?? false, crlf = old?.includes("\r\n") ?? false;
+        const first = (bom ? old.slice(1) : old ?? "").replaceAll("\r\n", "\n"), long = !canSave(host, this.on, old ?? "");
+        const t = theme(), file = { path, name: path.split("/").pop(), old, first, bom, crlf, fixed: fixed || long, long: long && !fixed, dirty: false, asking: false, clash: false };
+        file.editor = EditorState.new({ value: first, language: "markdown", readonly: file.fixed, folding: false, soft_wrap: true, line_numbers: false,
+          syntax: { heading: t.ansi4, strong: t.foreground, list: t.ansi5, code: t.ansi2, quote: t.dim, link: t.ansi6, keyword: t.ansi5, string: t.ansi2, comment: t.dim } });
+        file.editor.on("change", (_e, cx) => {
+          const dirty = file.editor.value() !== file.first;
+          if (dirty !== file.dirty) { file.dirty = dirty; cx.notify(); }
+        });
+        this.file = file;
+        if (!file.fixed) file.editor.focus();
+      } catch (e) { this.error = message(e); }
+      this.busy = null;
+      cx.notify();
+    });
+  }
+
+  // `over`: also when it was changed by another meanwhile. That version is kept like any other.
+  save(cx, over = false) {
+    const { file } = this;
+    if (this.busy || !file?.dirty || (file.clash && !over)) return;
+    Object.assign(this, { busy: "Saving…", error: null, note: null });
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const value = file.editor.value(), text = (file.bom ? "\ufeff" : "") + (file.crlf ? value.replaceAll("\r\n", "\n").replaceAll("\n", "\r\n") : value);
+        const host = agentsHost();
+        if (over) file.old = (await host.read(file.path, { on: this.on })) ?? undefined;
+        const kept = await save(host, this.on, file.path, file.old, text, true);
+        Object.assign(file, { old: text, first: value, dirty: file.editor.value() !== value, asking: false, clash: false });
+        setShared(CHANGED, Date.now());
+        this.note = `Saved. Agents you start from now on read it.${kept ? ` The version before is in ${this.short(kept.replaceAll("\\", "/").replace(/\/[^/]*$/, ""))}` : ""}`;
+        this.found = await inventory(host, this.on, this.cwd);
+      } catch (e) {
+        file.clash = /changed (meanwhile|outside|while)/.test(message(e));
+        if (!file.clash) this.error = message(e);
+      }
+      this.busy = null;
+      cx.notify();
+    });
+  }
+
+  // Closes the open file, then does `next`. Asks first if that loses something.
+  leave(cx, next = null, sure = false) {
+    const { file } = this;
+    if (this.busy === "Saving…") return;
+    if (file?.dirty && !sure) file.asking = next ?? (() => {});
+    else {
+      file?.editor.release();
+      if (file) Object.assign(this, { file: null, error: null, note: null });
+      this.handle.focus();
+      next?.();
+    }
+    cx.notify();
+  }
+
   render(_cx) {
-    const t = theme(), { agents } = this, zoom = Number(settings()?.zoom) || 1;
-    const view = globalThis.window.viewport_size(), width = Math.min(600, view.width / zoom - 24);
-    const idle = !this.busy, missing = agents?.some((a) => !a.skill || a.rule === false || a.server === "on");
+    const t = theme(), { found, file } = this, zoom = Number(settings()?.zoom) || 1, view = globalThis.window.viewport_size();
+    const width = Math.min(900, view.width / zoom - 24), height = Math.min(640, view.height / zoom - 24), idle = !this.busy;
+    const sessions = sessionsOf(terminals(), this.on), close = () => closeOverlay(props().overlay);
     const hold = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
     const button = (id, label, enabled, primary, onClick) =>
-      hold(h_flex().id(id)).h(32).px(14).flex_none().items_center().rounded(8).border_1()
+      hold(h_flex().id(id)).h(30).px(12).flex_none().items_center().rounded(8).border_1()
         .border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
         .when(enabled, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88)).on_click((_e, cx) => onClick(cx)))
         .when(!enabled, (el) => el.opacity(0.45)).child(label);
-    // Scrolls if Herdr's window is too low for all of it.
-    const tall = (agents ?? []).reduce((sum, a) => sum + 36 + 21 * about(a).length, 14) + (agents?.length ? 0 : 36);
-    const files = [...new Set((agents ?? []).map((a) => a.ruleFile).filter(Boolean))].map((f) => `~/${f}`).join(", ");
-    return v_flex().id("herdr-files-agents-window").track_focus(this.handle).w(width).flex_none().p(16).gap(12).bg(t.popover).text_size(13).text_color(t.foreground)
+    const glyph = (name, size, color) => svg(`mods/herdr-files-agents/${name}.svg`).size(size).flex_none().text_color(color);
+    const quiet = (text) => div().text_size(12).text_color(t.muted).child(text);
+    // The mark of a program as Herdr shows it: some are one-colored, others pictures.
+    const face = (key, size) => {
+      const tinted = !["claude", "codex", "antigravity", "amp", "kiro", "kimi"].includes(key), path = `icons/${key}.svg`;
+      return tinted ? svg(path).size(size).flex_none().text_color(t.foreground) : image(path).w(size).h(size).flex_none();
+    };
+
+    // Those only known from a terminal come last.
+    const agents = [...(found?.agents ?? [])], known = new Set(agents.map((a) => a.key));
+    if (found) for (const [key, list] of sessions) if (!known.has(key)) agents.push({ id: `session-${key}`, key, name: list[0].name, face: list[0], program: null, setup: null, instructions: null, skills: null, hooks: null, problems: [] });
+    // Two settings folders of one agent share its terminals: which uses which is not known.
+    const running = (a) => sessions.get(a.key) ?? [];
+    const agent = agents.find((a) => a.id === this.at) ?? (this.at === "links" ? null : agents[0] ?? null), links = this.at === "links";
+    const go = (id, cx) => this.leave(cx, () => { this.at = id; this.note = this.error = null; });
+
+    const row = (id, on, onClick) => hold(h_flex().id(id)).flex_none().px(8).py(7).gap(9).items_center().rounded(8).cursor_pointer()
+      .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover))).on_click((_e, cx) => onClick(cx));
+    const badge = (id, name, color, tip, text) => h_flex().id(id).gap(3).flex_none().items_center().tooltip(tip).child(glyph(name, 13, color)).when(Boolean(text), (el) => el.child(div().text_size(11).text_color(color).child(text)));
+    const mark = (a, size) => (a.face ? (a.face.icon ? (a.face.tint ? svg(a.face.icon).size(size).flex_none().text_color(t.foreground) : image(a.face.icon).w(size).h(size).flex_none()) : div().size(size).flex_none()) : face(a.key, size));
+    const side = hold(v_flex().id("agents-side")).w(SIDE).h_full().flex_none().gap(2).p(6).overflow_y_scrollbar().border_r_1().border_color(t.border)
+      .children(agents.map((a) => row(`agent-${a.id}`, !links && agent === a, (cx) => go(a.id, cx))
+        .child(mark(a, 20))
+        .child(div().flex_1().min_w(0).truncate().child(a.name))
+        .when(running(a).length > 0, (el) => el.child(badge(`running-${a.id}`, "running", t.ansi4, `Running in ${plural(running(a).length, "terminal")} of Herdr`, String(running(a).length))))
+        .when(Boolean(a.program), (el) => el.child(badge(`installed-${a.id}`, "installed", t.muted, `Installed: ${this.short(a.program)}`)))
+        .when(Boolean(a.setup), (el) => el.child(badge(`linked-${a.id}`, "linked", isReady(a.setup) ? t.ansi2 : t.ansi3, isReady(a.setup) ? "Can reach the other agents through Herdr" : "Not connected to the other agents")))))
+      .when(Boolean(found) && !agents.length, (el) => el.child(div().p(8).text_color(t.dim).child("No agents found.")))
+      .when(this.linked.length > 0, (el) => el.child(div().my(4).h(1).flex_none().bg(t.border))
+        .child(row("agent-links", links, (cx) => go("links", cx)).child(glyph("linked", 18, this.missing ? t.ansi3 : t.ansi2)).child(div().flex_1().min_w(0).truncate().child("Talking to each other"))));
+
+    const scroll = (id) => hold(v_flex().id(id)).flex_1().min_h(0).gap(2).overflow_y_scrollbar();
+    const heading = (text) => div().flex_none().px(8).pt(8).pb(4).text_size(11).text_color(t.dim).truncate().child(text);
+    const chip = (text, color = t.muted) => div().flex_none().px(6).rounded(5).bg(t.hover).text_size(11).text_color(color).child(text);
+    const scopes = [["project", `This project: ${found?.project ? this.short(found.project) : ""}`], ["user", "Every project"], ["system", "Everyone on this machine"]];
+    const grouped = (list, draw) => scopes.flatMap(([scope, title]) => {
+      const some = list.filter((x) => x.scope === scope);
+      return some.length ? [heading(title), ...some.map((x, i) => draw(x, `${scope}-${i}`))] : [];
+    });
+
+    const lists = {
+      instructions: (a) => scroll("agents-instructions")
+        .children(grouped(a.instructions, (f, id) => row(`file-${id}`, false, (cx) => this.open(cx, f.path, { make: f.size === null, fixed: f.only }))
+          .child(div().flex_1().min_w(0).truncate().font_family(MONO).text_size(12).text_color(f.size === null ? t.dim : t.foreground).child(f.scope === "project" && f.path.startsWith(`${found.project}/`) ? f.path.slice(found.project.length + 1) : this.short(f.path)))
+          .child(quiet(f.size === null ? "not there" : f.size < 1024 ? `${f.size} B` : `${(f.size / 1024).toFixed(1)} KB`))
+          .child(chip(f.only ? "View" : f.size === null ? "Create" : "Edit", t.foreground))))
+        .when(!found.project, (el) => el.child(div().p(8).child(quiet("Click a terminal that is in a project folder, then open this window, to see that project's files too.")))),
+      skills: (a) => scroll("agents-skills").children(grouped(a.skills, (s, id) => row(`skill-${id}`, false, (cx) => this.open(cx, s.path, { fixed: true }))
+          .child(v_flex().flex_1().min_w(0).gap(1)
+            .child(h_flex().gap(6).items_center().child(div().min_w(0).truncate().child(s.name)).when(Boolean(s.source), (el) => el.child(chip(s.source))))
+            .when(Boolean(s.description), (el) => el.child(div().truncate().text_size(12).text_color(t.muted).child(s.description.slice(0, 200)))))))
+        .when(!a.skills.length, (el) => el.child(div().p(8).child(quiet("No skills besides those that come with it.")))),
+      hooks: (a) => scroll("agents-hooks").children(grouped(a.hooks, (h, id) => v_flex().id(`hook-${id}`).flex_none().px(8).py(6).gap(3)
+          .child(h_flex().gap(6).items_center().child(div().flex_none().child(h.event)).when(Boolean(h.matcher), (el) => el.child(div().min_w(0).truncate().font_family(MONO).text_size(11).text_color(t.muted).child(h.matcher)))
+            .when(Boolean(h.source), (el) => el.child(chip(h.source))).when(h.off, (el) => el.child(chip("turned off", t.ansi3))))
+          .child(div().font_family(MONO).text_size(12).child(h.run.slice(0, 600)))
+          .child(div().truncate().text_size(11).text_color(t.dim).child(this.short(h.path)))))
+        .when(!a.hooks.length, (el) => el.child(div().p(8).child(quiet("No hooks. They are commands an agent runs by itself, for example when it starts."))))
+        .children(a.problems.map((p) => div().px(8).py(4).text_size(12).text_color(t.ansi3).child(this.short(p)))),
+      terminals: (a) => scroll("agents-terminals").children(running(a).map((s, i) => h_flex().id(`terminal-${i}`).flex_none().px(8).py(6).gap(8).items_center()
+          .child(glyph("running", 14, t.ansi4)).child(div().w(64).flex_none().truncate().child(s.address.split("/").pop()))
+          .child(div().flex_1().min_w(0).truncate().font_family(MONO).text_size(12).text_color(t.muted).child(this.short(s.cwd ?? "")))
+          .child(quiet(s.status ?? ""))))
+        .when(!running(a).length, (el) => el.child(div().p(8).child(quiet("Not running in Herdr on this machine.")))),
+    };
+    const about1 = (a) => [a.program ? `Installed: ${this.short(a.program)}` : a.id.startsWith("session-") ? "Found in a terminal" : "Has settings here, but its command was not found",
+      ...(a.setup ? [isReady(a.setup) ? "connected to the other agents" : "not connected to the other agents"] : [])].join("  ·  ");
+    const tabs = (a) => [...(a.instructions ? [["instructions", "Instructions", a.instructions.filter((f) => f.size !== null).length], ["skills", "Skills", a.skills.length], ["hooks", "Hooks", a.hooks.length]] : []), ["terminals", "Running", running(a).length]];
+
+    const agentPane = (a) => {
+      const all = tabs(a), tab = all.some(([id]) => id === this.tab) ? this.tab : all[0][0];
+      return v_flex().size_full().gap(8)
+        .child(h_flex().flex_none().gap(10).items_center().px(8).child(mark(a, 26)).child(v_flex().flex_1().min_w(0)
+          .child(div().truncate().font_semibold().child(a.name)).child(div().truncate().text_size(12).text_color(t.muted).child(about1(a)))))
+        .child(h_flex().flex_none().gap(4).px(4).children(all.map(([id, label, n]) => hold(h_flex().id(`tab-${id}`)).h(28).px(9).gap(5).items_center().rounded(7).cursor_pointer()
+          .when(id === tab, (el) => el.bg(t.selected)).when(id !== tab, (el) => el.text_color(t.muted).hover((s) => s.bg(t.hover)))
+          .on_click((_e, cx) => { this.tab = id; cx.notify(); }).child(label).child(div().text_size(11).text_color(t.dim).child(String(n))))))
+        .when(!a.instructions, (el) => el.child(div().flex_none().px(8).child(quiet("Which files this agent reads is not known here yet, so only its terminals are shown."))))
+        .child(lists[tab](a));
+    };
+
+    const files = [...new Set(this.linked.map((a) => a.ruleFile).filter(Boolean))].map((f) => `~/${f}`).join(", ");
+    const linksPane = () => v_flex().size_full().gap(10).px(8)
+      .child(div().flex_none().font_semibold().child("Talking to each other"))
+      .child(div().flex_none().child(quiet("Connected agents pass work to each other through Herdr. Tell one “give this to Codex” and it knows how.")))
+      .child(scroll("agents-list").children(this.linked.map((a, i) => h_flex().id(`link-${i}`).flex_none().py(5).gap(9).items_start()
+          .child(div().mt(5).size(8).flex_none().rounded(4).bg(isReady(a) ? t.ansi2 : t.ansi3))
+          .child(v_flex().flex_1().min_w(0).gap(1).child(a.name).children(about(a).map(quiet)))))
+        .when(Boolean(files), (el) => el.child(div().pt(6).child(quiet(`${this.missing ? "Connect adds herdr-core's skill where it is missing" : "The agents have herdr-core's skill"}, and these instructions in ${files}:`)))
+          .child(v_flex().flex_none().p(10).my(6).rounded(9).border_1().border_color(t.border).font_family(MONO).text_size(11).text_color(t.muted)
+            .children(RULE.replace(/\n +(?=\S)|(?<=[^\n])\n(?=[A-Z"][^\n]*)/g, " ").split("\n").map((l) => div().flex_none().child(l || " ")))))
+        .when(this.linked.some((a) => a.server === "on"), (el) => el.child(quiet("It also turns off Codex's daemon_auto_start, so that each new Codex runs in its own terminal."))))
+      .child(h_flex().flex_none().gap(8).justify_end()
+        .when(this.linked.some((a) => a.rule), (el) => el.child(button("agents-remove", "Remove instructions", idle, false, (cx) => this.disconnect(cx))))
+        .when(this.missing, (el) => el.child(button("agents-connect", "Connect", idle, true, (cx) => this.connect(cx)))));
+
+    const readers = file && !file.fixed ? agents.filter((a) => a.instructions?.some((f) => f.path === file.path)).map((a) => a.name) : [];
+    const filePane = () => v_flex().size_full().gap(8).px(8)
+      .child(h_flex().flex_none().gap(8).items_center()
+        .child(button("file-back", "Back", this.busy !== "Saving…", false, (cx) => this.leave(cx)))
+        .child(div().flex_1().min_w(0).truncate().font_family(MONO).text_size(12).child(this.short(file.path)))
+        .when(!file.fixed, (el) => el.child(button("file-save", "Save", idle && file.dirty && !file.clash, true, (cx) => this.save(cx)))))
+      .when(readers.length > 1, (el) => el.child(div().flex_none().child(quiet(`Read by ${readers.join(", ")}.`))))
+      .when(file.long, (el) => el.child(div().flex_none().child(quiet("This file is too long to change here."))))
+      .when(!file.fixed && hasRule(file.first), (el) => el.child(div().flex_none().child(quiet("The part between the “herdr-files agents” lines is from Connect."))))
+      .child(hold(div().id("file-body")).flex_1().min_h(0).rounded(9).border_1().border_color(t.border).bg(t.background).overflow_hidden().child(Editor.new(file.editor).size_full().text_color(t.foreground)))
+      .when(Boolean(file.clash) && !file.asking, (el) => el.child(h_flex().flex_none().gap(8).items_center().child(div().flex_1().text_color(t.ansi1).child("Not saved: the file was changed while you edited it."))
+        .child(button("file-theirs", "Load that version", idle, false, (cx) => this.leave(cx, () => this.open(cx, file.path), true)))
+        .child(button("file-mine", "Replace it with mine", idle, true, (cx) => this.save(cx, true)))))
+      .when(Boolean(file.asking), (el) => el.child(h_flex().flex_none().gap(8).items_center().child(div().flex_1().child("Your changes are not saved."))
+        .child(button("file-stay", "Keep editing", true, false, (cx) => { file.asking = false; file.editor.focus(); cx.notify(); }))
+        .child(button("file-drop", "Discard them", true, true, (cx) => this.leave(cx, file.asking, true)))));
+
+    const pane = file ? filePane() : links && this.linked.length ? linksPane() : agent ? agentPane(agent) : div().p(8).text_color(t.dim).child(found ? "Nothing to show." : this.busy ?? "");
+    return v_flex().id("herdr-files-agents-window").track_focus(this.handle).w(width).h(height).flex_none().p(16).gap(12).bg(t.popover).text_size(13).text_color(t.foreground)
       .on_key_down((e, cx) => {
+        if (file && e.key === "s" && (e.modifiers?.control || e.modifiers?.platform)) { cx.stop_propagation(); return this.save(cx); }
         if (e.key !== "escape") return;
         cx.stop_propagation();
-        closeOverlay(props().overlay);
+        file ? this.leave(cx) : close();
       })
-      .child(h_flex().items_center().gap(8)
+      .child(h_flex().flex_none().items_center().gap(8)
         .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(`AI agents on ${this.on ?? "this computer"}`))
-        .child(button("agents-close", "Close", true, false, () => closeOverlay(props().overlay))))
-      .child(div().text_color(t.muted).child("Connected agents pass work to each other through Herdr. Tell one “give this to Codex” and it knows how."))
-      .when(Boolean(agents), (el) => el.child(hold(v_flex().id("agents-list")).flex_none().h(Math.min(tall, Math.max(120, view.height / zoom - 460))).overflow_y_scrollbar().rounded(9).border_1().border_color(t.border).bg(t.background).p(6)
-        .children(agents.map((a, i) => h_flex().id(`agent-${i}`).flex_none().px(8).py(7).gap(10).items_start()
-          .child(div().mt(5).size(8).flex_none().rounded(4).bg(isReady(a) ? t.ansi2 : t.ansi3))
-          .child(v_flex().flex_1().min_w(0).gap(2)
-            .child(div().font_medium().child(a.name))
-            .children(about(a).map((line) => div().text_size(12).text_color(t.muted).child(line))))))
-        .when(!agents.length, (el) => el.child(div().p(8).text_color(t.dim).child("No Claude Code, Codex, OpenCode, Grok or Hermes here.")))))
-      .when(Boolean(files), (el) => el
-        .child(div().text_size(12).text_color(t.muted).child(`${missing ? "Connect adds herdr-core's skill where it is missing" : "The agents have herdr-core's skill"}, and these instructions in ${files}:`))
-        .child(hold(v_flex().id("agents-rule")).h(130).p(10).rounded(9).border_1().border_color(t.border).bg(t.background).overflow_y_scrollbar().font_family(MONO).text_size(11).text_color(t.muted)
-          .children(RULE.replace(/\n +(?=\S)|(?<=[^\n])\n(?=[A-Z"][^\n]*)/g, " ").split("\n").map((l) => div().flex_none().child(l || " ")))))
-      .when(Boolean(agents?.some((a) => a.server === "on")), (el) => el.child(div().text_size(12).text_color(t.muted)
-        .child("It also turns off Codex's daemon_auto_start, so that each new Codex runs in its own terminal.")))
-      .when(Boolean(this.note), (el) => el.child(div().text_color(t.ansi2).child(this.note)))
-      .when(Boolean(this.error), (el) => el.child(div().text_color(t.ansi1).child(this.error)))
-      .child(h_flex().items_center().gap(8)
-        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(this.busy ?? ""))
-        .when(Boolean(agents?.some((a) => a.rule)), (el) => el.child(button("agents-remove", "Remove instructions", idle, false, (cx) => this.disconnect(cx))))
-        .child(button("agents-again", "Check again", idle, false, (cx) => this.work(cx, "Looking…", async () => {})))
-        .when(Boolean(missing), (el) => el.child(button("agents-connect", "Connect", idle, true, (cx) => this.connect(cx)))));
+        .child(button("agents-again", "Refresh", idle && !file, false, (cx) => this.work(cx, "Looking…", async () => {})))
+        .child(button("agents-close", "Close", true, false, (cx) => this.leave(cx, close))))
+      .child(h_flex().flex_1().min_h(0).rounded(9).border_1().border_color(t.border).overflow_hidden().child(side).child(div().flex_1().min_w(0).h_full().px(8).py(10).child(pane)))
+      .when(Boolean(this.error ?? this.note), (el) => el.child(div().flex_none().text_color(this.error ? t.ansi1 : t.ansi2).child(this.error ?? this.note)))
+      .when(Boolean(this.busy) && Boolean(found), (el) => el.child(div().flex_none().text_color(t.dim).child(this.busy)));
   }
 }

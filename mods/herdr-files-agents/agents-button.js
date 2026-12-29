@@ -4,7 +4,7 @@
 
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { exec, spaces, focused, openOverlay, checking, theme, window, settings, shared } from "herdr";
+import { exec, spaces, focused, openOverlay, checking, theme, window, settings, shared, readTextFile, writeTextFile } from "herdr";
 import { agentsOf, isReady } from "./agents.js";
 
 /** The room the button takes with its label. */
@@ -20,7 +20,7 @@ export function machine() {
   return spaces().find((s) => s.active)?.machine ?? null;
 }
 
-export const agentsHost = () => ({ exec, windows: window()?.platform === "windows" && !settings()?.wsl });
+export const agentsHost = () => ({ exec, read: readTextFile, write: writeTextFile, windows: window()?.platform === "windows" && !settings()?.wsl });
 
 /** Keeps the light up to date while the tab bar lives. */
 export function watchAgents(cx) {

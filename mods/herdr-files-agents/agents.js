@@ -41,12 +41,12 @@ export function withoutRule(text) {
 
 export const hasRule = (text) => Boolean(text?.replaceAll("\r\n", "\n").includes(BLOCK));
 
-const quote = (s) => "'" + s.replace(/['‘’‚‛]/g, "$&$&") + "'";
-const powershell = (host, script, timeout = 30000) => host.exec("powershell", ["-NoProfile", "-NonInteractive", "-Command",
+export const quote = (s) => "'" + s.replace(/['‘’‚‛]/g, "$&$&") + "'";
+export const powershell = (host, script, timeout = 30000) => host.exec("powershell", ["-NoProfile", "-NonInteractive", "-Command",
   `$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $h = [Environment]::GetFolderPath('UserProfile'); try { ${script} } catch { [Console]::Error.WriteLine($_.Exception.GetBaseException().Message); exit 1 }`], { timeout });
-const sh = (host, on, script, args = [], timeout = 30000) => host.exec("sh", ["-c", script, "herdr-files", ...args], { on, timeout });
-const onWindows = (host, on) => !on && host.windows;
-function check(r, what) {
+export const sh = (host, on, script, args = [], timeout = 30000) => host.exec("sh", ["-c", script, "herdr-files", ...args], { on, timeout });
+export const onWindows = (host, on) => !on && host.windows;
+export function check(r, what) {
   if (r.code !== 0) throw new Error(r.stderr.trim() || `${what} (exit ${r.code})`);
   return r;
 }
@@ -121,25 +121,48 @@ export async function agentsOf(host, on) {
 
 export const isReady = (agent) => agent.skill && agent.rule !== false && !agent.server;
 
-// Writes a file of the home folder, unless it is no longer as it was read. Links stay links.
-async function save(host, on, path, old, text) {
-  // Windows takes only so much in a command.
-  if (text.length > (onWindows(host, on) ? 12000 : 90000)) throw new Error(`~/${path} is too long to change here`);
-  check(onWindows(host, on)
-    ? await powershell(host, `$f = [IO.Path]::Combine($h, ${quote(path)}); $was = ${old === undefined ? "$null" : quote(old)}
+// So much goes into a command: on Windows all of it, elsewhere each part.
+const fits = (host, on, text) => (onWindows(host, on) ? text.length <= 12000 : text.replace(/[^\0-\x7f]/g, "xxx").length <= 90000);
+/** Whether a text can be saved. On this computer Herdr itself can write a longer one. */
+export const canSave = (host, on, text) => (onWindows(host, on) && host.write ? text.length <= 500000 : fits(host, on, text));
+
+/** Writes a file, by its full path or from the home folder, unless it is no longer as it was read (`old`, undefined if it was not there).
+ *  Links stay links. With `keep`, what it replaces is kept first: resolves with where, or null. */
+export async function save(host, on, path, old, text, keep = false) {
+  const shown = /^(\/|[a-z]:)/i.test(path) ? path : `~/${path}`, direct = onWindows(host, on) && host.write && !fits(host, on, `${old ?? ""}${text}`);
+  if (!canSave(host, on, text)) throw new Error(`${shown} is too long to change here`);
+  // Named after the file's whole path, and only the last 50 stay.
+  const r = check(onWindows(host, on)
+    ? await powershell(host, `$f = [IO.Path]::Combine($h, ${quote(path)}); $kept = ''
 $now = if ([IO.File]::Exists($f)) { [IO.File]::ReadAllText($f) } else { $null }
-if ($now -cne $was) { throw 'It was changed meanwhile. Try again' }
-[void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($f)); $new = "$f.herdr-files"
+${direct ? "" : `$was = ${old === undefined ? "$null" : quote(old)}
+if ($now -cne $was) { throw 'It was changed meanwhile. Try again' }`}
+if (${keep ? "$true" : "$false"} -and $null -ne $now) { $k = [IO.Path]::Combine([Environment]::GetFolderPath('LocalApplicationData'), 'herdr-files', 'backups'); [void][IO.Directory]::CreateDirectory($k)
+  $kept = [IO.Path]::Combine($k, [DateTime]::Now.ToString('yyyyMMdd-HHmmss-fff') + ($f -replace '[\\/:]+', '%')); [IO.File]::Copy($f, $kept)
+  Get-ChildItem -LiteralPath $k -File | Sort-Object Name -Descending | Select-Object -Skip 50 | ForEach-Object { [IO.File]::Delete($_.FullName) } }
+${direct ? "" : `[void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($f)); $new = "$f.herdr-files"
 [IO.File]::WriteAllText($new, ${quote(text)}, [Text.UTF8Encoding]::new($false))
-if ($null -ne $now -and ([IO.File]::GetAttributes($f) -band [IO.FileAttributes]::ReparsePoint)) { [IO.File]::Copy($new, $f, $true); [IO.File]::Delete($new) } elseif ($null -eq $now) { [IO.File]::Move($new, $f) } else { [IO.File]::Replace($new, $f, [NullString]::Value) }`)
+if ($null -ne $now -and ([IO.File]::GetAttributes($f) -band [IO.FileAttributes]::ReparsePoint)) { [IO.File]::Copy($new, $f, $true); [IO.File]::Delete($new) } elseif ($null -eq $now) { [IO.File]::Move($new, $f) } else { [IO.File]::Replace($new, $f, [NullString]::Value) }`}
+[Console]::Out.Write($kept)`)
     : await sh(host, on, `cd || exit 1
 f=$1
 if [ -e "$f" ]; then now=$(cat -- "$f" && echo x) || exit 1; else now=; fi
 [ "$now" = "$2" ] || { echo "It was changed meanwhile. Try again" >&2; exit 1; }
 if [ -L "$f" ]; then f=$(readlink -f -- "$f") || exit 1; fi
+kept=
+if [ -n "$4" ] && [ -e "$f" ]; then
+  k=\${XDG_STATE_HOME:-$HOME/.local/state}/herdr-files/backups
+  mkdir -p -- "$k" && chmod 700 "$k" || exit 1
+  name=$(printf %s "$f" | tr / %); kept=$k/$(date +%Y%m%d-%H%M%S)-$$$name
+  cp -- "$f" "$kept" && chmod 600 "$kept" || exit 1
+  ls -1 "$k" | LC_ALL=C sort -r | tail -n +51 | while IFS= read -r x; do rm -f -- "$k/$x"; done
+fi
 d=$(dirname -- "$f"); mkdir -p -- "$d" && t=$(mktemp "$d/.herdr-files.XXXXXX") || exit 1
-if [ -e "$f" ]; then cp -p -- "$f" "$t"; else chmod 644 "$t"; fi && printf %s "$3" > "$t" && mv -f -- "$t" "$f" || { rm -f -- "$t"; exit 1; }`,
-      [path, old === undefined ? "" : `${old}x`, text]), `Cannot write ~/${path}`);
+if [ -e "$f" ]; then cp -p -- "$f" "$t"; else chmod 644 "$t"; fi && printf %s "$3" > "$t" && mv -f -- "$t" "$f" || { rm -f -- "$t"; exit 1; }
+printf %s "$kept"`,
+      [path, old === undefined ? "" : `${old}x`, text, keep ? "keep" : ""]), `Cannot write ${shown}`);
+  if (direct) await host.write(path, text, old ?? null);
+  return r.stdout || null;
 }
 
 /** Gives every agent of a machine the skill and the rule, and Codex a server of its own per terminal. */

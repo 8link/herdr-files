@@ -9,7 +9,7 @@ The window opens in the terminal's folder. For a terminal on your own computer i
 - See how full the server's disks are, and which folders take the space.
 - View images, Markdown and text in a window of their own, with a double-click.
 - Preview a remote file in your own apps, also straight from a path in the terminal.
-- See whether your AI agents can reach each other through Herdr, and connect them.
+- See which AI agents are on the server, edit the instructions they start with, look at their skills and hooks, and connect them to each other.
 - Rename and delete files and folders, make new folders, or copy paths.
 - Type or paste a path to go straight to a folder or file.
 - Sort by name, date or size.
@@ -141,8 +141,26 @@ The file opens in your system's app for its type. The copy is read-only, and cha
 
 ![The AI agents window](docs/agents.png)
 
-Agents in Herdr can pass work to each other with `hc`, the command of herdr-core. **Agents** in the tab bar shows whether those on the
-terminal's machine know that: Claude Code, Codex, OpenCode, Grok and Hermes. Green means all do, orange that something is missing. Click it for details.
+**Agents** in the tab bar shows the AI agents on the active terminal's machine: those installed there, those with settings there, and those
+running in Herdr. The icons next to a name mean: running now (and how many), installed, and connected to the other agents (green) or not (orange).
+
+Click an agent to see:
+
+- **Instructions**: the files it reads when it starts, such as `CLAUDE.md` and `AGENTS.md`, for this project and for every project. Click one to edit it, or to create it if it is not there.
+- **Skills**: what each is for. Click one to read it.
+- **Hooks**: the commands the agent runs by itself, and when. Only the hooks are shown from its settings, not the rest. A password written in a hook's command would be visible.
+- **Running**: its terminals in Herdr.
+
+This works for Claude Code, Codex, OpenCode, Grok, Hermes, Gemini CLI and GitHub Copilot. Others, such as Cursor, Kiro, Amp, Kimi and Antigravity, are only listed.
+Skills and hooks that come with Codex plugins are not shown.
+
+When you save a file, the version before goes to `~/.local/state/herdr-files/backups` on that machine (`%LOCALAPPDATA%\herdr-files\backups` on Windows).
+The last 50 are kept. If something else changed the file while you edited it, the window asks which version to keep.
+
+#### Talking to each other
+
+Agents in Herdr can pass work to each other with `hc`, the command of herdr-core. **Talking to each other** shows whether Claude Code, Codex,
+OpenCode, Grok and Hermes know that. The dot on the **Agents** button is green when all do, orange when something is missing.
 
 **Connect** sets it up, on that machine only:
 

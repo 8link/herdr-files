@@ -25,7 +25,7 @@ test("puts the instructions in, updates and removes them, and leaves the rest al
 });
 
 for (const windows of [false, true])
-  test(`finds and connects agents${windows ? " (PowerShell)" : ""}`, { skip: windows && !pwsh }, async () => {
+  test(`finds and connects agents${windows ? " (PowerShell)" : ""}`, { skip: process.platform === "win32" ? "needs a home folder of its own" : windows && !pwsh }, async () => {
     const home = fs.mkdtempSync(join(os.tmpdir(), "hf-agents-")), at = (p) => join(home, p);
     const put = (p, text) => { fs.mkdirSync(dirname(at(p)), { recursive: true }); fs.writeFileSync(at(p), text); };
     // Stands in for Codex's own command.
