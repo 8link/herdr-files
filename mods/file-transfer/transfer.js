@@ -532,6 +532,17 @@ export async function readStart(host, on, path, limit) {
   return { size: Math.max(Number(r.stdout.slice(0, end)) || 0, bytes.length), bytes };
 }
 
+/** The same as text in UTF-8, with \ufffd for what is not. Not from the bytes: in Herdr 0.1.21
+ *  for Windows Buffer's toString gives nothing, and a mod's own loop over 1 MB takes too long. */
+export async function readText(host, on, path, limit) {
+  const r = check(onWindows(host, on)
+    ? await tryPowershell(host, `$f = [IO.File]::Open(${quote(path)}, 'Open', 'Read', 'ReadWrite'); try { $b = New-Object byte[] ${limit}; $n = 0; while ($n -lt ${limit} -and ($r = $f.Read($b, $n, ${limit} - $n)) -gt 0) { $n += $r }; $s = $f.Length } finally { $f.Close() }
+[Console]::Out.Write([string]$s + [char]10 + [Text.Encoding]::UTF8.GetString($b, 0, $n))`, 120000)
+    : await sh(host, on, 's=$(wc -c < "$1") && echo $s && head -c "$2" < "$1"', [path, String(limit)], 120000), "Cannot read this file");
+  const end = r.stdout.indexOf("\n"), text = r.stdout.slice(end + 1);
+  return { size: Number(r.stdout.slice(0, end)) || text.length, text };
+}
+
 /** Copies a file of this computer into a folder of ours. */
 export async function copyHere(host, from, to) {
   check(host.windows

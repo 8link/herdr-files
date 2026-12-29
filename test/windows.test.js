@@ -6,10 +6,11 @@ import { execFile, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import { join } from "node:path";
-import { listFolder, whatIs, suggest, rename, remove, makeFolder, looksLikeText, copyHere, readStart, addressPath, parentOf, nameStart } from "../mods/file-transfer/transfer.js";
+import { listFolder, whatIs, suggest, rename, remove, makeFolder, looksLikeText, copyHere, readStart, readText, addressPath, parentOf, nameStart } from "../mods/file-transfer/transfer.js";
 
 const skip = spawnSync("pwsh", ["-v"]).status !== 0 && "no pwsh";
-const root = fs.mkdtempSync(join(os.tmpdir(), "hf-win-"));
+// The temporary folder can have a short name, like RUNNER~1.
+const root = fs.realpathSync.native(fs.mkdtempSync(join(os.tmpdir(), "hf-win-")));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 // Off Windows only / separates names, so the \ this code puts into paths is changed back.
 const native = (script) => (process.platform === "win32" ? script : script.replaceAll(/'(\/[^']*(?:''[^']*)*)'/g, (path) => path.replaceAll("\\", "/")));
@@ -62,6 +63,9 @@ test("renames, copies and deletes", { skip }, async () => {
   assert.deepEqual([start.size, start.bytes.toString()], [10, "a it"]);
   assert.equal((await readStart(host, null, join(d, "copy"), 400)).bytes.toString(), "a it's.txt");
   assert.equal(fs.readFileSync(join(d, "copy"), "utf8"), "a it's.txt");
+  fs.writeFileSync(join(d, "bin"), "\r\nżółw 😀\r\n\n");
+  assert.deepEqual(await readText(host, null, join(d, "bin"), 400), { size: 17, text: "\r\nżółw 😀\r\n\n" });
+  assert.deepEqual(await readText(host, null, join(d, "bin"), 3), { size: 17, text: "\r\n\ufffd" });
   fs.writeFileSync(join(d, "bin"), "a\0b");
   assert.deepEqual([await looksLikeText(host, null, join(d, "bin")), await looksLikeText(host, null, join(d, "copy"))], [false, true]);
   await remove(host, null, [join(d, "bin"), join(d, "copy")], false);

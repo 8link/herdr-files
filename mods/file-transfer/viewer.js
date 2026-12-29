@@ -32,7 +32,7 @@ export function renderViewer(ft, { t, size, button, hold, progress }) {
       .when(Boolean(ft.on), (el) => el.child(button("ft-view-download", "Download…", idle, false, (cx) => ft.download(cx, [view.name]))))
       .child(button("ft-close", "Close", true, false, (cx) => ft.leave(cx))))
     .child(hold(div().id("ft-view-body")).flex_1().min_h(0).rounded(9).border_1().border_color(t.border).bg(t.background).overflow_hidden().child(body()))
-    .when(Boolean(view.cut), (el) => el.child(div().flex_none().text_color(t.muted).child("Only the first 1 MB is shown.")))
+    .when(Boolean(view.cut), (el) => el.child(div().flex_none().text_color(t.muted).child(`Only the first ${sizeText(view.cut)} is shown.`)))
     .when(Boolean(ft.note), (el) => el.child(div().flex_none().text_color(t.ansi2).child(ft.note)))
     // Without anything to show, it is there instead.
     .when(Boolean(ft.error) && Boolean(view.editor || view.source || view.text !== undefined), (el) => el.child(div().flex_none().text_color(t.ansi1).child(ft.error)))

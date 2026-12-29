@@ -5,8 +5,8 @@ import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import { join } from "node:path";
-import { viewKind, language, textOf, imageSize, look, TEXT_LIMIT, IMAGE_LIMIT } from "../mods/file-transfer/view.js";
-import { readStart } from "../mods/file-transfer/transfer.js";
+import { viewKind, language, textOf, imageSize, look, TEXT_LIMIT, UTF16_LIMIT, IMAGE_LIMIT } from "../mods/file-transfer/view.js";
+import { readStart, readText } from "../mods/file-transfer/transfer.js";
 
 const root = fs.mkdtempSync(join(os.tmpdir(), "hf-view-"));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -56,13 +56,20 @@ test("reads the size of images", () => {
   assert.equal(imageSize(bytes(60, [[0, [0xff, 0xd8, 0, 0]]])), null);
 });
 
-test("reads text in UTF-8 and UTF-16", () => {
-  assert.equal(textOf(Buffer.from("\ufeffzażółć\n"), false), "zażółć\n");
-  assert.equal(textOf(Buffer.from("\ufeff" + "zażółć\n".repeat(5000), "utf16le"), false), "zażółć\n".repeat(5000));
-  assert.equal(textOf(Buffer.from([65, 0, 66]), false), null);
-  assert.equal(textOf(Buffer.from("one\ntwo ż").subarray(0, -1), true), "one\n");
-  assert.equal(textOf(Buffer.from("no line end"), true), "no line en");
-  assert.equal(textOf(Buffer.from(""), false), "");
+test("tells text from other files, and cuts it at a line", () => {
+  assert.equal(textOf("\ufeffzażółć\n", false), "zażółć\n");
+  assert.equal(textOf("A\0B", false), null);
+  assert.equal(textOf("one\ntwo \ufffd", true), "one\n");
+  assert.equal(textOf("no line end", true), "no line en");
+  assert.equal(textOf("", false), "");
+});
+
+test("reads the text a file starts with", async () => {
+  const path = file("it's $t.txt", "\r\nzażółć 😀\r\n\n");
+  assert.deepEqual(await readText(host, null, path, 100), { size: 20, text: "\r\nzażółć 😀\r\n\n" });
+  assert.deepEqual(await readText(host, null, path, 4), { size: 20, text: "\r\nza" });
+  assert.deepEqual(await readText(host, null, file("none.txt", ""), 100), { size: 0, text: "" });
+  await assert.rejects(readText(host, null, join(root, "missing"), 10), /missing/);
 });
 
 test("reads the start of a file, and its whole size", async () => {
@@ -79,8 +86,14 @@ test("tells what to show, or why it can't", async () => {
   const at = (name, content) => look(host, null, file(name, content), name);
   assert.deepEqual(await at("a.md", "# Hi\n"), { kind: "markdown", size: 5, text: "# Hi\n", cut: false });
   const long = await at("long.txt", "żółw\n".repeat(300000));
-  assert.ok(long.cut && long.text.endsWith("żółw\n") && Buffer.byteLength(long.text) > TEXT_LIMIT - 10);
+  assert.ok(long.cut === TEXT_LIMIT && long.text.endsWith("żółw\n") && Buffer.byteLength(long.text) > TEXT_LIMIT - 10);
   assert.equal(long.size, 300000 * 8);
+  // As Notepad saves "Unicode", with halves of a pair at the edges it is converted in.
+  const wide = "\ufeff" + "x" + "zażółć 😀\r\n".repeat(9000);
+  assert.deepEqual(await at("wide.txt", Buffer.from(wide, "utf16le")), { kind: "text", size: wide.length * 2, text: wide.slice(1), cut: false });
+  const wider = await at("wider.txt", Buffer.from(wide.repeat(2), "utf16le"));
+  assert.ok(wider.cut === UTF16_LIMIT && wider.text.endsWith("😀\r\n") && wider.text.length > UTF16_LIMIT / 2 - 20);
+  assert.deepEqual((await at("odd.txt", Buffer.from([0xbf, 0xf3, 10]))).text, "\ufffd\ufffd\n");
   assert.deepEqual(await at("a.png", png(30, 20)), { kind: "image", size: 64, image: { width: 30, height: 20 } });
   // A photo with a lot written before its size.
   assert.deepEqual((await at("big.jpg", jpeg(40, 30, { padding: 600000 }))).image, { width: 40, height: 30 });

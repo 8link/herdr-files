@@ -1,11 +1,12 @@
 // What the viewer needs to know of a file, free of UI. `host` is as in transfer.js.
 
-import { Buffer } from "buffer";
-import { opensAsIs, readStart } from "./transfer.js";
+import { opensAsIs, readStart, readText } from "./transfer.js";
 
 const MB = 1024 * 1024;
 /** Only so much of a text is read, and shown. */
 export const TEXT_LIMIT = MB;
+// Herdr stops a mod that works for half a second without a break, and this is converted here.
+export const UTF16_LIMIT = MB / 4;
 /** Herdr shows no larger image files. */
 export const IMAGE_LIMIT = 16 * MB;
 
@@ -30,24 +31,23 @@ export function language(name) {
   return LANGUAGES[type] ?? type;
 }
 
-/** The text in a file's first bytes, or null if they are not text. `cut`: there is more in the file. */
-export function textOf(bytes, cut) {
-  let text;
-  // Notepad and PowerShell's > also write UTF-16.
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) {
-    const parts = [];
-    for (let i = 2; i + 1 < bytes.length; i += 8192) {
-      const codes = [];
-      for (let j = i; j < i + 8192 && j + 1 < bytes.length; j += 2) codes.push(bytes[j] | (bytes[j + 1] << 8));
-      parts.push(String.fromCharCode(...codes));
-    }
-    text = parts.join("");
-  } else {
-    if (bytes.includes(0)) return null;
-    text = Buffer.from(bytes).toString("utf8").replace(/^\ufeff/, "");
-  }
+/** The text of a file from its start as UTF-8, or null if it is not text. `cut`: there is more in the file. */
+export function textOf(start, cut) {
+  if (start.includes("\0")) return null;
+  const text = start.replace(/^\ufeff/, "");
   // The end may be half a character.
   return cut ? text.slice(0, text.lastIndexOf("\n") + 1) || text.slice(0, -1) : text;
+}
+
+/** Its bytes as UTF-16, which Notepad and PowerShell's > also write. */
+export function fromUtf16(bytes) {
+  const parts = [];
+  for (let i = 0; i + 1 < bytes.length; i += 8192) {
+    const codes = [];
+    for (let j = i; j < i + 8192 && j + 1 < bytes.length; j += 2) codes.push(bytes[j] | (bytes[j + 1] << 8));
+    parts.push(String.fromCharCode(...codes));
+  }
+  return parts.join("");
 }
 
 /** { width, height } of an image as it is shown, from the file's first bytes.
@@ -99,7 +99,13 @@ export async function look(host, on, path, name) {
     if (start.size > IMAGE_LIMIT) throw new Error("This image is too large to show here: Herdr shows up to 16 MB.");
     return { kind, size: start.size, image };
   }
-  const { size, bytes } = await readStart(host, on, path, TEXT_LIMIT), cut = size > bytes.length, text = textOf(bytes, cut);
+  let { size, text: start } = await readText(host, on, path, TEXT_LIMIT), limit = TEXT_LIMIT;
+  // The mark UTF-16 starts with is no UTF-8.
+  if (start.startsWith("\ufffd\ufffd")) {
+    const { bytes } = await readStart(host, on, path, UTF16_LIMIT);
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) [start, limit] = [fromUtf16(bytes), UTF16_LIMIT];
+  }
+  const cut = size > limit, text = textOf(start, cut);
   if (text === null) throw new Error("There is no viewer for this file: it is not text.");
-  return { kind, size, text, cut };
+  return { kind, size, text, cut: cut && limit };
 }

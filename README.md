@@ -116,7 +116,7 @@ Double-click a file to see it inside Herdr. **Preview** and **Download…** are 
 - **Images**: JPG, PNG, GIF, BMP and WebP, up to 16 MB, which is Herdr's own limit. **Actual size** shows them unshrunk.
 - **Markdown** with its formatting. Links to other files open in the same window, web links in your browser.
   Pictures inside the text may not show.
-- **Text**: TXT, logs, scripts, settings and any other text. Of a long one the first 1 MB is shown.
+- **Text**: TXT, logs, scripts, settings and any other text. Of a long one the first 1 MB is shown (256 KB if it is saved as UTF-16).
 
 Text and Markdown are only kept in memory. An image has to be a file for Herdr to show it, so a copy is made in
 `~/.config/herdr-app/data/herdr-files-view` and deleted a few seconds later. PDF and other types have no viewer; use **Preview**.
