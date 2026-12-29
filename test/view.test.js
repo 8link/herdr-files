@@ -5,8 +5,8 @@ import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import { join } from "node:path";
-import { viewKind, language, textOf, imageSize, look, TEXT_LIMIT, UTF16_LIMIT, IMAGE_LIMIT } from "../mods/file-transfer/view.js";
-import { readStart, readText } from "../mods/file-transfer/transfer.js";
+import { viewKind, fileType, language, textOf, imageSize, look, TEXT_LIMIT, UTF16_LIMIT, IMAGE_LIMIT } from "../mods/file-transfer/view.js";
+import { readStart, readText, opensAsIs } from "../mods/file-transfer/transfer.js";
 
 const root = fs.mkdtempSync(join(os.tmpdir(), "hf-view-"));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -101,4 +101,22 @@ test("tells what to show, or why it can't", async () => {
   await assert.rejects(at("fake.png", "hello"), /not an image/);
   await assert.rejects(at("data", Buffer.from([1, 0, 2])), /not text/);
   await assert.rejects(at("a.pdf", "%PDF"), /no viewer/);
+});
+
+test("tells by the name what a double-click does", () => {
+  const type = (name, size) => { const { icon, opens } = fileType(name, size); return `${icon} ${opens}`; };
+  for (const [name, expected] of Object.entries({
+    "a.PNG": "image here", "a.tiff": "image app", "notes.md": "markdown here", "a.ts": "code here", "logo.svg": "code here", "a.txt": "file here", "x.log.1": "file here",
+    ".bashrc": "file here", ".env.local": "file here", "Makefile": "file here", "a.pdf": "document app", "a.docx": "document app", "a.mp3": "audio app", "a.mp4": "video app",
+    "a.tar.gz": "unsupported no", "x.log.1.gz": "unsupported no", "libc.so.6": "unsupported no", "run": "unknown maybe", "a.xyz": "unknown maybe",
+  })) assert.equal(type(name), expected, name);
+  assert.equal(type("a.jpg", IMAGE_LIMIT), "image here");
+  assert.equal(type("a.jpg", IMAGE_LIMIT + 1), "image app");
+  // As the viewer and Preview decide it.
+  for (const name of "a.png a.md a.js a.txt a.json a.csv a.pdf a.mov a.wav a.heic a.zip a.exe a.odd LICENSE".split(" ")) {
+    const { opens } = fileType(name);
+    assert.equal(opens === "app", viewKind(name) === null, name);
+    if (opens === "app") assert.ok(opensAsIs(name), name);
+    if (opens === "no") assert.ok(!opensAsIs(name), name);
+  }
 });

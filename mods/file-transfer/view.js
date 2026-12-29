@@ -25,6 +25,33 @@ export function viewKind(name) {
   return opensAsIs(name) && !TEXTS.has(type) ? null : "text";
 }
 
+const words = (s) => new Set(s.split(" "));
+const CODE = words("js mjs cjs jsx ts mts cts tsx json jsonc json5 yml yaml toml xml html htm xhtml svg css scss sass less vue svelte astro py pyi rb php pl pm lua r jl go rs c h cc cpp cxx hpp hh cs java kt kts " +
+  "scala swift m mm dart ex exs erl hs ml clj el vim zig nim sol sql graphql gql proto sh bash zsh fish ps1 psm1 psd1 bat cmd awk diff patch tf hcl nix gradle cmake mk ipynb tex");
+const PLAIN = words("txt log csv tsv ini conf cfg cnf env properties lock list text rst adoc org srt vtt pem crt csr pub service timer desktop example sample");
+// Without an extension, but always text.
+const NAMES = words("makefile dockerfile containerfile jenkinsfile vagrantfile gemfile rakefile procfile caddyfile justfile brewfile license licence copying readme changelog authors contributors notice todo version codeowners");
+const AUDIO = words("mp3 wav ogg oga opus flac m4a aac"), VIDEO = words("mp4 m4v mov mkv webm avi mpg mpeg"), PICTURES = words("tif tiff heic heif avif ico");
+const BINARY = words("zip tar gz tgz bz2 tbz2 xz txz zst lz4 7z rar jar war ear whl deb rpm apk aab ipa dmg pkg msi msix iso img vhd vhdx vmdk qcow2 exe dll sys com so dylib a o obj lib pdb class pyc pyo wasm node " +
+  "db sqlite sqlite3 mdb accdb dump rdb frm ibd woff woff2 ttf otf eot psd ai sketch fig xcf blend stl glb pt pth onnx gguf safetensors npy npz pkl parquet p12 pfx jks keystore swp");
+
+/** What a file is, as far as its name and size tell: { icon, label, opens }. `opens`: "here", which a double-click
+ *  does, "app" by Preview only, "maybe" here if it turns out to be text, or "no". */
+export function fileType(name, size = null) {
+  const low = name.toLowerCase(), type = extension(low), kind = viewKind(name);
+  if (kind === "image") return size > IMAGE_LIMIT ? { icon: "image", label: "Image over 16 MB", opens: "app" } : { icon: "image", label: "Image", opens: "here" };
+  if (kind === "markdown") return { icon: "markdown", label: "Markdown", opens: "here" };
+  if (!kind) {
+    const [icon, label] = PICTURES.has(type) ? ["image", "Image"] : AUDIO.has(type) ? ["audio", "Audio"] : VIDEO.has(type) ? ["video", "Video"] : ["document", type === "pdf" ? "PDF" : "Document"];
+    return { icon, label, opens: "app" };
+  }
+  if (BINARY.has(type) || /\.so(\.\d+)+$/.test(low)) return { icon: "unsupported", label: "Not supported", opens: "no" };
+  if (CODE.has(type)) return { icon: "code", label: "Code", opens: "here" };
+  // Settings such as .bashrc and .env.local, and older logs such as x.log.1.
+  if (PLAIN.has(type) || NAMES.has(low) || (!type && low.startsWith(".")) || low.startsWith(".env.") || /\.log\.\d+$/.test(low)) return { icon: "file", label: "Text", opens: "here" };
+  return { icon: "unknown", label: "Unknown type", opens: "maybe" };
+}
+
 /** The language to color a text as. */
 export function language(name) {
   const type = extension(name);

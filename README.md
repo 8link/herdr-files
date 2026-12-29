@@ -42,7 +42,7 @@ Click a terminal, then **Transfer** in the tab bar. Or right-click the terminal 
 | To | Do this |
 | --- | --- |
 | Open a folder | Click it. `..` goes one folder up, **Home** to the workspace's project: where its first terminal is, or the top of that git repository. |
-| View a file | Double-click it. |
+| View a file | Double-click it. Its [icon](#file-icons) tells whether that works. |
 | Go to a path | Click the address (or Ctrl+L), type or paste the path, press Enter. A file opens as a preview. |
 | Download | Tick files and folders, then **Download**. Or right-click one. |
 | Send | Drop files and folders on the window. Or **Send…** (Windows and macOS: **Send files…**, **Send folder…**). |
@@ -115,6 +115,19 @@ The button next to Transfer shows how much is free on the disk of your workspace
 When the terminal runs on your own computer, the window says **Files on this computer**. Its right-click menu in the terminal has
 **Browse files…** instead of sending and downloading. All else works the same: preview, copy path, rename, delete, address and sorting.
 Delete is final here too: files don't go to the trash.
+
+### File icons
+
+A **color** means that a double-click shows the file inside Herdr. Grey ones don't open there. The shape tells the type:
+
+| Icon | Files | Double-click |
+| --- | --- | --- |
+| Colored picture, `M↓`, `</>`, page with lines | Image, Markdown, code, text | Shows it in the [viewer](#viewer) |
+| Grey page with an arrow, note, film or picture | PDF and office documents, audio, video, images the viewer can't show | No viewer: use **Preview** |
+| Grey page with a question mark | Unknown type | Shows it if it is text |
+| Grey page with a cross | Archives, programs, databases and the like | Nothing to show: download it |
+
+Point at an icon to read the same. It goes by the name and size; the file is not read for it.
 
 ### Address
 

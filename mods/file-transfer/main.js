@@ -9,7 +9,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, EditorState } from "gpui-base";
 import { exec, hc, panes, spaces, terminals, focused, pickFiles, pickFolder, props, closeOverlay, openOverlay, theme, window, settings, home, appHome, shared, setShared, notify, checking } from "herdr";
 import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, freePaths, baseName, joinPath, badLocalName, guestPaths, onWindowsDisk, rename, remove, makeFolder, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, openPreviews, dropPreview, addressPath, nameStart, parentOf, pathsIn, firstPath, projectFolder, copyHere, unquoted, whatIs, suggest, sortEntries, sizeText, dateText, LIST_LIMIT } from "./transfer.js";
-import { language, look } from "./view.js";
+import { language, look, fileType } from "./view.js";
 import { renderViewer } from "./viewer.js";
 import { newImageFolder, dropImageFolder, sweepImages } from "./images.js";
 
@@ -758,6 +758,18 @@ export default class FileTransfer extends View {
     // In the usual font a 1 is narrower than other digits, so columns of numbers would be ragged.
     const figures = (width, text) => h_flex().w(width).flex_none().justify_end().whitespace_nowrap().font_family(MONO).text_size(11.5).text_color(t.muted).child(text);
 
+    // Its shape tells what a file is, a color that a double-click shows it here.
+    const icon = (e, plain) => {
+      if (e.kind === "d") return svg("mods/file-transfer/folder.svg").size(16).flex_none().text_color(t.accent);
+      const type = e.kind === "f" ? fileType(e.name, e.size) : { icon: "unsupported", opens: "no" };
+      const color = { code: t.ansi3, markdown: t.ansi5, image: t.ansi2, file: t.ansi6 }[type.icon];
+      return svg(`mods/file-transfer/${type.icon}.svg`).size(16).flex_none().text_color(type.opens === "here" && !plain ? color : type.opens === "no" ? t.dim : t.muted);
+    };
+    const hint = (e) => {
+      const { label, opens } = fileType(e.name, e.size);
+      return `${label}: ${{ here: "double-click to see it here", app: "Preview in the right-click menu opens it in your app", maybe: "a double-click shows it if it is text", no: `there is no viewer or preview for it${this.on ? ", download it" : ""}` }[opens]}`;
+    };
+
     const entry = (e) => {
       const on = selected.has(e.name);
       return h_flex().id(`entry-${e.name}`).h(28).flex_none().px(8).gap(8).items_center().rounded(7)
@@ -773,7 +785,7 @@ export default class FileTransfer extends View {
           .when(usable(e) && local?.kind !== "folder", (el) => el.on_click((_e, cx) => { cx.stop_propagation(); this.toggle(e, true, cx); })
             .child(h_flex().size(14).items_center().justify_center().rounded(4).border_1().border_color(on ? t.accent : t.input).bg(on ? t.accent : t.background)
               .when(on, (el) => el.child(svg("mods/file-transfer/check.svg").size(10).text_color(t.background))))))
-        .child(svg(`mods/file-transfer/${e.kind === "d" ? "folder" : "file"}.svg`).size(16).flex_none().text_color(e.kind === "d" ? t.accent : t.muted))
+        .child(div().id(`icon-${e.name}`).flex_none().when(e.kind === "f" && !local, (el) => el.tooltip(hint(e))).child(icon(e, Boolean(local))))
         .child(div().flex_1().min_w(0).truncate().child(e.name))
         // "B" gets the width of "KB", so that the units are below each other too.
         .child(figures(72, e.kind === "f" && e.size !== null ? sizeText(e.size).replace(/ B$/, " B\u00a0") : ""))
@@ -914,7 +926,7 @@ export default class FileTransfer extends View {
         .child(div().w(size.width - 32).h(8).rounded(4).bg(t.hover)
           .child(div().h(8).w(Math.max(8, (size.width - 32) * progress.share)).rounded(4).bg(t.accent)))))
       .child(h_flex().flex_none().items_center().gap(8)
-        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(local ? (local.kind === "files" ? "Tick what to send" : "Open the folder to save in") : question ? "" : this.busy ?? (this.job ? "" : this.folder ? "Double-click a file to view it, right-click for more" : "")))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(local ? (local.kind === "files" ? "Tick what to send" : "Open the folder to save in") : question ? "" : this.busy ?? (this.job ? "" : this.folder ? "Double-click a file with a colored icon to view it, right-click for more" : "")))
         .when(Boolean(this.job), (el) => el.child(button("ft-stop", "Stop", true, false, (cx) => this.stop(cx))))
         .when(Boolean(local), (el) => el
           .child(button("ft-back", "Cancel", true, false, () => local.resolve(null)))
@@ -933,7 +945,7 @@ export default class FileTransfer extends View {
           .absolute().top(4).left(16).w(size.width - 32).p(5).rounded(9).border_1().border_color(t.border).bg(t.popover).shadow_lg()
           .children(address.items.map((item, i) => h_flex().id(`ft-suggestion-${i}`).h(28).px(8).gap(8).items_center().rounded(6).cursor_pointer()
             .when(i === address.at, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.goTo(item.path, cx))
-            .child(svg(`mods/file-transfer/${item.kind === "d" ? "folder" : "file"}.svg`).size(16).flex_none().text_color(item.kind === "d" ? t.accent : t.muted))
+            .child(icon(item, true))
             .child(div().flex_1().min_w(0).truncate().child(item.name))))
           .child(div().px(8).pt(4).text_size(12).text_color(t.dim).child(`${address.more ? `${address.more} more. ` : ""}Tab completes, Enter opens`))))))
       // Last, so on top. A press beside the menu only closes it.
