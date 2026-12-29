@@ -42,6 +42,7 @@ Click a terminal, then **Transfer** in the tab bar. Or right-click the terminal 
 | To | Do this |
 | --- | --- |
 | Open a folder | Click it. `..` goes one folder up, **Home** to the workspace's project: where its first terminal is, or the top of that git repository. |
+| Go back and forward | The side buttons of the mouse, as in a browser. With nothing to go back to, back opens the folder above. |
 | View a file | Double-click it. Its [icon](#file-icons) tells whether that works. |
 | Go to a path | Click the address (or Ctrl+L), type or paste the path, press Enter. A file opens as a preview. |
 | Download | Tick files and folders, then **Download**. Or right-click one. |

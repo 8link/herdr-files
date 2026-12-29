@@ -10,6 +10,7 @@ import { v_flex, h_flex, InputState, Input, EditorState } from "gpui-base";
 import { exec, hc, panes, spaces, terminals, focused, pickFiles, pickFolder, props, closeOverlay, openOverlay, theme, window, settings, home, appHome, shared, setShared, notify, checking } from "herdr";
 import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, allowReplacing, freePaths, baseName, joinPath, badLocalName, guestPaths, onWindowsDisk, rename, remove, makeFolder, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, openPreviews, dropPreview, addressPath, nameStart, parentOf, pathsIn, firstPath, projectFolder, copyHere, unquoted, whatIs, suggest, sortEntries, sizeText, dateText, LIST_LIMIT } from "./transfer.js";
 import { language, look, fileType } from "./view.js";
+import { newPast, moved, target, stepped } from "./past.js";
 import { renderViewer } from "./viewer.js";
 import { newImageFolder, dropImageFolder, sweepImages } from "./images.js";
 
@@ -39,6 +40,7 @@ export default class FileTransfer extends View {
   init(_props, cx) {
     this.handle = cx.focus_handle();
     this.folder = null;       // { path, entries, limited }
+    this.past = newPast();    // the folders before this one
     this.selected = new Set();
     this.job = null;          // the running transfer
     this.rows = [];           // its files, kept on screen afterwards
@@ -133,9 +135,31 @@ export default class FileTransfer extends View {
   open(path, cx) {
     this.closeAddress();
     this.task(cx, "Opening…", async (cx) => {
+      const from = this.folder?.path;
       this.folder = await listFolder(this.host(cx), this.on, path);
       this.selected.clear();
+      moved(this.past, from, this.folder.path);
     });
+  }
+
+  // The side buttons of a mouse: "back" or "forward".
+  step(way, cx) {
+    const at = this.local ?? this, { past, folder } = at;
+    if (!folder || this.viewing) return;
+    const path = target(past, way, parentOf(folder.path, !this.local && this.windows));
+    if (this.menu) { this.menu = null; cx.notify(); }
+    if (path === null) return;
+    const work = async (cx) => {
+      let next;
+      try { next = await listFolder(this.host(cx), this.local ? null : this.on, path); }
+      catch (e) { stepped(past, way, folder.path, null); throw e; }
+      stepped(past, way, folder.path, next.path);
+      at.folder = next;
+      (at.chosen ?? at.selected).clear();
+    };
+    this.closeAddress();
+    if (this.local) this.loadLocal(cx, work);
+    else this.task(cx, "Opening…", work);
   }
 
   editAddress(cx) {
@@ -214,6 +238,7 @@ export default class FileTransfer extends View {
     const closed = () => { if (this.address === a) this.closeAddress(); };
     if (local) return this.loadLocal(cx, async (cx) => {
       const { folder, file } = await find(cx);
+      moved(local.past, local.folder.path, folder.path);
       local.folder = folder;
       local.chosen.clear();
       if (file && local.kind === "files") local.chosen.add(file);
@@ -221,6 +246,7 @@ export default class FileTransfer extends View {
     });
     this.task(cx, "Opening…", async (cx) => {
       const { folder, file } = await find(cx);
+      moved(this.past, this.folder?.path, folder.path);
       this.folder = folder;
       this.selected.clear();
       closed();
@@ -244,7 +270,7 @@ export default class FileTransfer extends View {
     const host = this.host(cx);
     const folder = await listFolder(host, null, shared(LAST_FOLDER) ?? home()).catch(() => listFolder(host, null, home()));
     const picked = await new Promise((resolve) => {
-      this.local = { kind, folder, chosen: new Set(), resolve };
+      this.local = { kind, folder, past: newPast(), chosen: new Set(), resolve };
       this.settle(cx);
       cx.notify();
     });
@@ -257,7 +283,9 @@ export default class FileTransfer extends View {
   openLocal(path, cx) {
     this.closeAddress();
     this.loadLocal(cx, async (cx) => {
+      const from = this.local.folder.path;
       this.local.folder = await listFolder(this.host(cx), null, path);
+      moved(this.local.past, from, this.local.folder.path);
       this.local.chosen.clear();
     });
   }
@@ -868,6 +896,8 @@ export default class FileTransfer extends View {
         else return;
         cx.stop_propagation();
       })
+      .on_mouse_down("back", (_e, cx) => { cx.stop_propagation(); this.step("back", cx); })
+      .on_mouse_down("forward", (_e, cx) => { cx.stop_propagation(); this.step("forward", cx); })
       .on_drop((event, cx) => {
         if (!idle || !this.on || !event.paths.length) return;
         this.closeAddress();
