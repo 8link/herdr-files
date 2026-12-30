@@ -1207,16 +1207,18 @@ export default class FileTransfer extends View {
           .child(div().px(8).pt(4).text_size(12).text_color(t.dim).child(`${address.more ? `${address.more} more. ` : ""}Tab completes, Enter opens`))))))
       // Last, so on top. A press beside the menu only closes it.
       .when(Boolean(menu), (el) => el.child(div().id("ft-menu-back").absolute().top(0).left(0).size_full()
+        .on_scroll_wheel((_e, cx) => cx.stop_propagation())
         .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.menu = null; cx.notify(); })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.menu = null; cx.notify(); })
         .child(hold(v_flex().id("ft-menu")).on_mouse_down("right", (_e, cx) => cx.stop_propagation())
-          .absolute().left(menu.x).top(menu.y).w(menu.width ?? MENU_WIDTH).p(5).rounded(9).border_1().border_color(t.border).bg(t.popover).shadow_lg()
-          .max_h(size.height - menu.y - 8).when(items.length * MENU_ROW > size.height - menu.y - 24, (el) => el.overflow_y_scrollbar())
-          .children(items.map((item, i) => h_flex().id(`ft-menu-${item[0]}`).h(MENU_ROW).flex_none().px(9).items_center().rounded(6).cursor_pointer()
+          .absolute().left(menu.x).top(menu.y).w(menu.width ?? MENU_WIDTH).rounded(9).border_1().border_color(t.border).bg(t.popover).shadow_lg()
+          .h(Math.min(items.length * MENU_ROW + 12, size.height - menu.y - 6))
+          // The scrolling is inside: put on the menu itself, it would move the menu.
+          .child(v_flex().id("ft-menu-items").size_full().p(5).when(items.length * MENU_ROW + 12 > size.height - menu.y - 6, (el) => el.overflow_y_scrollbar()).children(items.map((item, i) => h_flex().id(`ft-menu-${item[0]}`).h(MENU_ROW).flex_none().px(9).items_center().rounded(6).cursor_pointer()
             .when(i === menu.at, (el) => el.bg(t.selected)).when(item[0] === "delete", (el) => el.text_color(t.ansi1))
             .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.choose(item, cx)).gap(8)
             .child(div().when(Boolean(item[3]), (el) => el.flex_none()).when(!item[3], (el) => el.flex_1().min_w(0)).truncate().child(item[1]))
             .when(Boolean(item[3]), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(item[3])))
-            .when(item[4] === true, (el) => el.child(svg("mods/file-transfer/check.svg").size(11).flex_none().text_color(t.accent))))))));
+            .when(item[4] === true, (el) => el.child(svg("mods/file-transfer/check.svg").size(11).flex_none().text_color(t.accent)))))))));
   }
 }
