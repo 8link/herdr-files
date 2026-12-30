@@ -127,10 +127,11 @@ export async function rename(host, on, root, from, to) {
 mv -- "$1" "$2"`, paths));
 }
 
-/** Deletes a note, if it still is as it was read. */
+/** Deletes a note, if it still is as it was read. The folder goes with the last thing in it. */
 export async function remove(host, on, root, name, old) {
-  const path = pathOf(root, name), now = await host.read(path, { on });
+  const path = pathOf(root, name), dir = join(root, DIR), now = await host.read(path, { on });
   if (now === null) return;
   if (now.replaceAll("\0", "") !== old) throw new Error("it was changed meanwhile");
-  check(onWindows(host, on) ? await powershell(host, `[IO.File]::Delete(${quote(path)})`) : await sh(host, on, 'rm -f -- "$1"', [path]));
+  check(onWindows(host, on) ? await powershell(host, `[IO.File]::Delete(${quote(path)}); try { [IO.Directory]::Delete(${quote(dir)}) } catch { }; exit 0`)
+    : await sh(host, on, 'rm -f -- "$1" || exit 1; rmdir -- "$2" 2>/dev/null; exit 0', [path, dir]));
 }

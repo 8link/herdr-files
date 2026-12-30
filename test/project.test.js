@@ -62,6 +62,9 @@ test("never writes over a change or another note", async () => {
   await assert.rejects(write(host, null, dir, "A c", "two", "x"), (e) => e.changed);
   await assert.rejects(write(host, null, dir, "c", null, "x".repeat(MOST + 1)), /too long/);
   assert.deepEqual(fs.readdirSync(join(dir, ".notes")), ["b.md"]);
+  // The folder is there only as long as something is in it.
+  await remove(host, null, dir, "b", "b");
+  assert.deepEqual(fs.readdirSync(dir), []);
   assert.equal(pathOf("C:\\x\\", "a"), "C:\\x\\.notes\\a.md");
 });
 

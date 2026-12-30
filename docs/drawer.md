@@ -19,6 +19,7 @@ Open a note and choose **Move or copy…**. Pick a space, choose **This computer
 
 ### Project files
 
+- A new note is **Local** unless you choose **The project**, or use the **Project** filter where the project already has notes. Drawer creates `.notes` only when you put the first note there, and removes the folder with the last one.
 - Changing the title renames the file. If you leave a note untitled, Drawer uses its first line as the filename when you leave the note.
 - While Notes is visible, Drawer checks for outside changes about every 5 seconds, or every 20 seconds in **All spaces**. If you and an agent edit the same note, Drawer keeps both versions and marks yours **(my copy)**.
 - When Drawer creates `.notes` in a Git repository, it adds `/.notes/` to Git’s local exclude file (usually `.git/info/exclude`) unless Git already ignores the folder. Remove that line if you want to commit the notes. Drawer leaves existing folders’ Git settings alone.

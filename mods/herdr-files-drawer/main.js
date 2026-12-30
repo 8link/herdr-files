@@ -354,7 +354,10 @@ export default class Drawer extends View {
       const space = this.space === ALL ? shownSpace() : this.space;
       this.search.set_value("");
       this.query = "";
-      this.open(cx, { id: newId(), name: "", text: "", ...(this.kind === "notes" ? { space, where: this.nameOf(space), ...(this.place === "project" ? { place: "project" } : {}) } : {}) }, null);
+      // The filter alone is no reason to make the folder .notes: only where notes are kept in the project already.
+      const inProject = this.place === "project" && this.projects.get(space)?.items?.length > 0;
+      if (this.place === "project" && !inProject) this.place = "all";
+      this.open(cx, { id: newId(), name: "", text: "", ...(this.kind === "notes" ? { space, where: this.nameOf(space), ...(inProject ? { place: "project" } : {}) } : {}) }, null);
     });
   }
 
@@ -574,7 +577,7 @@ export default class Drawer extends View {
       .child(v_flex().flex_1().min_w(0).child(div().truncate().child(titleOf(x))).child(div().truncate().text_size(12).text_color(t.muted).child(`Deleted ${when(x.deleted)}${x.from ? ", was in the project" : ""}`)))
       .child(button(`restore-${x.id}`, "Restore", true, false, (cx) => this.act(cx, (all) => { edit(all, x.id, { deleted: null }); }, () => { if (lost === 1) this.view = null; if (x.from) this.note = "It is on this computer now. Move or copy… takes it back to the project."; })));
 
-    const empty = this.query ? "Nothing found." : gone ? "Nothing here." : kind === "notes" ? (this.place === "project" ? "No notes in this project yet. New makes one in its folder .notes, where agents can read and change it too." : "No notes in this space yet. New makes one. Everything is saved while you type.")
+    const empty = this.query ? "Nothing found." : gone ? "Nothing here." : kind === "notes" ? (this.place === "project" ? "No notes in this project. To put one there, choose The project when you make it: its folder .notes is made then, and agents can read it." : "No notes in this space yet. New makes one. Everything is saved while you type.")
       : "Keep the prompts you use again and again here. New makes one. {{file}} in a prompt is a field: you are asked for it each time.";
     const troubles = () => {
       const some = (this.space === ALL ? [...this.projects.entries()] : [[this.space, this.projects.get(this.space)]]).filter(([, p]) => p);
@@ -592,7 +595,7 @@ export default class Drawer extends View {
         .when(list.length > 0, (el) => el.child(button("gone-empty", "Delete for good", true, false, (cx) => this.act(cx, (all) => { for (const x of listed(all, { query: this.query, space, deleted: true })) all.splice(all.indexOf(x), 1); }, () => { this.view = null; }))))))
       .when(kind === "notes" && !gone, (el) => el.child(h_flex().flex_none().gap(4).items_center().children([["all", "All"], ["computer", "Local"], ["project", "Project"]].map(([id, label]) => hold(h_flex().id(`place-${id}`)).h(24).px(8).gap(5).items_center().rounded(6).cursor_pointer().text_size(12)
         .when(id === this.place, (el) => el.bg(t.selected)).when(id !== this.place, (el) => el.text_color(t.muted).hover((s) => s.bg(t.hover)))
-        .tooltip({ all: "Notes in both places", computer: "In Herdr on this computer. New makes one there", project: "In the folder .notes of the project, where agents can read them. New makes one there" }[id])
+        .tooltip({ all: "Notes in both places", computer: "In Herdr on this computer", project: "In the folder .notes of the project, where agents can read them" }[id])
         .on_click((_e, cx) => { this.place = id; cx.notify(); }).children(id === "all" ? [] : [glyph(id, 12)]).child(label)))))
       .child(scroll("drawer-list").children(list.slice(0, 300).map(gone ? goneLine : line))
         .when(items !== null && !list.length, (el) => el.child(div().p(8).child(quiet(empty))))
