@@ -1,14 +1,27 @@
 # herdr-files
 
-**Browse files in your terminal’s current folder and transfer them over SSH, right inside [Herdr](https://herdr.dev).**
+**Six tools for [Herdr](https://herdr.dev), the desktop app for terminals and AI agents: files, previews, disk space, AI agents, notes and prompts, and updates.**
 
-When an agent saves a screenshot on a server, select its path in the terminal and choose **Preview** to open it on your computer. You can also browse local files, find what’s filling a disk, edit agent instructions and reuse prompts.
+They work with the project and machine of the terminal you are in, on your own computer or on a server over SSH.
 
-[Install](#install) · [Quick start](#quick-start) · [Features](#features) · [Compatibility](#compatibility) · [Uninstall](#uninstall)
+| Tool | What it does |
+| --- | --- |
+| 📁 **[Transfer](#transfer-files-here-and-on-the-server)** | Browse, send, download, rename and delete files and whole folders. |
+| 👁 **[Viewer and Preview](#viewer-and-preview)** | Read Markdown, code, logs and images in Herdr. Open a path from the terminal with a right-click. |
+| 🤖 **[Agents](#agents)** | See the AI agents on a machine. Edit their instructions, look at skills, hooks and used limits, and let them pass work to each other. |
+| 🗒 **[Drawer](#drawer-notes-and-prompts)** | Keep notes for each project and prompts to use again. Put them into any terminal or send them to an agent. |
+| 💽 **[Disk](#disk)** | See how full the disks are and which folders take the space. |
+| 🔄 **[Updates](#updates)** | Versions of Herdr, herdr-core and herdr-files in one place. |
 
-![Herdr showing a terminal in /home/demo/project and the same folder in the docked Transfer panel](docs/docked.png)
+| Transfer | Agents |
+| --- | --- |
+| [![Transfer with two folders of a server selected](docs/screenshot.png)](docs/screenshot.png) | [![AI agents on a server, with the instruction files of Claude Code](docs/agents.png)](docs/agents.png) |
+| **Drawer** | **Disk** |
+| [![Drawer with a reusable prompt open](docs/drawer.png)](docs/drawer.png) | [![Disk space of a server and the largest folders of a project](docs/disk.png)](docs/disk.png) |
 
-An independent, open-source community add-on for the Herdr desktop app.
+You need Herdr: herdr-files is an add-on and does not work on its own. It is open source and not made by the Herdr team.
+
+[Install](#install) · [What each tool does](#transfer-files-here-and-on-the-server) · [Compatibility](#compatibility) · [Privacy](#privacy-and-file-safety) · [Uninstall](#uninstall)
 
 ## Install
 
@@ -40,32 +53,82 @@ Review the installer, then run `sh install.sh` on Linux or macOS, or `.\install.
 
 </details>
 
-## Quick start
+After that, **Transfer**, free disk space, **Agents**, **Drawer** and **Updates** are in Herdr’s tab bar. Click a terminal, then one of them.
 
-1. Focus a local or SSH terminal and click **Transfer** in the tab bar. The window opens in that terminal’s folder.
-2. Double-click a folder to open it or a text file to read it. Click **Dock** to keep the list beside your terminal.
-3. On an SSH terminal, drag a file into Transfer to upload it. Select a remote file and click **Download** to save it locally.
+## Transfer: files here and on the server
 
-**Try it from terminal output.** Select a path such as `src/app.js:120`, right-click the selection, then choose **Preview**. Herdr looks in the terminal’s folder first, then at the Git repository root. For a remote path, **Download this file** lets you choose where to save it.
+The window opens in the folder of your terminal.
 
-## Features
+- **Send and download** files and whole folders, with a progress bar. Drop files on the window to send them.
+- **Nothing is overwritten unasked.** If a name is taken, choose to skip, keep both or replace.
+- **Manage files:** rename, delete, make folders, copy paths, sort by name, date or size.
+- **Get around fast:** type a path with completion, or use the back and forward buttons of your mouse.
+- **Works locally too.** For a terminal on your own computer it shows your own files.
 
-| [Agents · Claude Code instructions](docs/agents.md) | [Drawer · A reusable code review prompt](docs/drawer.md) |
-| --- | --- |
-| [![Claude Code project and user instructions on the server](docs/agents.png)](docs/agents.png) | [![Drawer with a file placeholder and Claude Code as the target](docs/drawer.png)](docs/drawer.png) |
+[All about files](docs/files.md)
 
-| Tool | What you can do |
-| --- | --- |
-| [Transfer](docs/files.md) | Send files and whole folders, follow progress, and skip, keep both or replace conflicting files. Browse, rename and delete local or remote files. |
-| [Viewer and Preview](docs/preview.md) | Read Markdown, source code and logs or view images inside Herdr. Open a read-only copy of a PDF, office document or video in your usual app. |
-| [Disk](docs/disk.md) | Click the free-space indicator, choose a disk or project and press **Calculate**. Open a large folder in Transfer with **Show files**. |
-| [Agents](docs/agents.md) | Edit `CLAUDE.md` and `AGENTS.md`, inspect skills and hooks, check usage limits for supported agents and connect agents through herdr-core. |
-| [Drawer](docs/drawer.md) | Keep notes on your computer or share them with agents as Markdown files in the project. Save selected terminal text as a note or a reusable prompt. |
-| [Updates](docs/installation.md#updates) | Check versions of Herdr, herdr-core and herdr-files. Review changes before updating the add-on. |
+## Viewer and Preview
 
-Transfer, Disk, Agents and Drawer can [dock in the right panel or float](docs/files.md#dock-on-the-right-or-float). Right-click a [space in the sidebar](docs/files.md#right-click-menu-of-a-space) to work with another project.
+<img src="docs/terminal-menu.png" alt="The right-click menu in the terminal, with a path selected" width="360" align="right">
 
-[Terminal menu](docs/files.md#right-click-menu-in-the-terminal) · [File icons](docs/files.md#file-icons) · [Path completion](docs/files.md#address) · [Transfer limits and troubleshooting](docs/files.md#good-to-know)
+**From the terminal:** an agent prints `src/app.js:120` or the path of a screenshot. Select it and right-click:
+
+- **Preview** opens the file on your computer. A web address opens in your browser.
+- **Download this file** saves it where you choose.
+- **Save as note…** and **Save as prompt…** keep the selected text in Drawer.
+
+**In Transfer:** double-click Markdown, source code, a log or an image to see it inside Herdr. **Preview** opens a read-only copy of a PDF, office document, audio or video in your usual app.
+
+[Viewer and Preview](docs/preview.md) · [Terminal menu](docs/files.md#right-click-menu-in-the-terminal)
+
+<br clear="all">
+
+## Agents
+
+All AI agents on the machine of your terminal: installed there, or running in Herdr.
+
+- **Instructions:** edit `CLAUDE.md`, `AGENTS.md` and others, for this project or for all. The version before is kept.
+- **Skills and hooks:** see what each agent can do, and what it runs by itself.
+- **Used limits:** how much is used and when it resets, for Claude Code, Codex, Grok and Hermes. Several Claude accounts are shown separately. No keys are read.
+- **Talking to each other:** press **Connect**, then tell Claude “give this to Codex”, and it does. Works with Claude Code, Codex, OpenCode, Grok and Hermes.
+
+Gemini CLI and GitHub Copilot are supported too. Others, such as Cursor and Amp, are only listed.
+
+[All about Agents](docs/agents.md)
+
+## Drawer: notes and prompts
+
+![Local and project notes of a space in one list](docs/notes.png)
+
+- **Notes** belong to a space. Keep them **Local**, only on your computer, or in the **Project** as Markdown files that agents can read and edit too.
+- **Prompts** work everywhere. Write `{{file}}` where something changes, and you are asked for it. `{{branch}}`, `{{folder}}` and others are filled in for you.
+- **Insert** puts the text into any terminal. **Send** gives it straight to an AI agent.
+- **Move or copy** notes between projects, or between Local and Project.
+- **Export and import** Local notes and prompts, as a backup or for another computer.
+
+Everything is saved while you type, and deleted items can be restored.
+
+[All about Drawer](docs/drawer.md)
+
+## Disk
+
+The tab bar always shows how much space is free, in red when little is left. Click it for all disks of the machine. Press **Calculate** to see which folders of a project or a disk take the space, click through them, and open one in Transfer.
+
+[All about Disk](docs/disk.md)
+
+## Updates
+
+![Versions of Herdr, herdr-core and herdr-files, with the list of changes](docs/updates.png)
+
+A dot on **Updates** means that Herdr, herdr-core or herdr-files has a newer version. See what changed in herdr-files, then update it with one button.
+
+[All about Updates](docs/installation.md#updates)
+
+## Float or dock
+
+![Transfer docked in Herdr’s right panel, beside the terminal](docs/docked.png)
+
+Transfer, Disk, Agents and Drawer open as floating windows. **Dock** puts one into Herdr’s right panel, beside your terminal, and each remembers where you want it. Right-click a [space in the sidebar](docs/files.md#right-click-menu-of-a-space) to open them for another project.
 
 ## Compatibility
 
