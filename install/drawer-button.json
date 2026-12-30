@@ -9,11 +9,11 @@
   },
   {
     "old": "const panelWidths = UPDATES_WIDTH + ",
-    "new": "const panelWidths = DRAWER_WIDTH + UPDATES_WIDTH + "
+    "new": "const panelWidths = FRAME_WIDTH + DRAWER_WIDTH + UPDATES_WIDTH + "
   },
   {
     "old": "\"changes\").length * 32 + 128;",
-    "new": "\"changes\").length * 32 + 160;"
+    "new": "\"changes\").length * 32 + 160 + FRAME_WIDTH;"
   },
   {
     "old": "        .when(panelIcons, el => el.child(updatesButton(this.newer, panelLabels)))\n",

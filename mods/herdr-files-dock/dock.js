@@ -339,6 +339,11 @@ export const titleBar = (el, mod, about, wait = null) => el.on_mouse_down("left"
   move(mod, about());
 });
 
+/** Around our buttons in the tab bar, to tell them from Herdr's own Files and Changes beside them. */
+export const toolFrame = () => h_flex().id("herdr-files-tools").h(30).mr(6).flex_none().items_center().rounded(8).border_1().border_color(theme().border);
+/** The room it takes besides the buttons. */
+export const FRAME_WIDTH = 8;
+
 /** What a button of the tab bar does: shows the window where the user has it, or closes it.
  *  `choose(tool or null, cx)` changes the panel. Without it the button knows only floating windows. */
 export const toolButton = (choose = null) => (el, mod) => {

@@ -16,7 +16,7 @@
     "new": "\"changes\").length * 32 + 64;"
   },
   {
-    "old": "        .when(panelIcons && enabled.includes(\"files\"), el =>",
-    "new": "        .when(panelIcons, el => el.child(diskButton(this.disk, panelLabels, tool)))\n        .when(panelIcons && enabled.includes(\"files\"), el =>"
+    "old": "        ))\n        .when(panelIcons && enabled.includes(\"files\"), el =>",
+    "new": "        .when(panelIcons, el => el.child(diskButton(this.disk, panelLabels, tool)))\n        ))\n        .when(panelIcons && enabled.includes(\"files\"), el =>"
   }
 ]

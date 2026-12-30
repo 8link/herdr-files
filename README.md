@@ -53,7 +53,7 @@ Review the installer, then run `sh install.sh` on Linux or macOS, or `.\install.
 
 </details>
 
-After that, **Transfer**, free disk space, **Agents**, **Drawer** and **Updates** are in Herdr’s tab bar. Click a terminal, then one of them.
+After that, **Transfer**, free disk space, **Agents**, **Drawer** and **Updates** are in Herdr’s tab bar, in a frame of their own beside Herdr’s Files and Changes. Click a terminal, then one of them.
 
 ## Transfer: files here and on the server
 
