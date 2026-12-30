@@ -60,7 +60,7 @@ After that, **Transfer**, free disk space, **Agents**, **Drawer** and **Updates*
 The window opens in the folder of your terminal.
 
 - **Send and download** files and whole folders, with a progress bar. Drop files on the window to send them.
-- **Two panels:** press **Second panel** to see your computer beside the server, and drag files and folders across. It copies, never moves.
+- **Two panels:** press **Second panel** to see any two computers or folders side by side: yours, a server, or two servers. Drag files and folders across to copy them, or drag with the right button to choose copy or move.
 - **Nothing is overwritten unasked.** If a name is taken, choose to skip, keep both or replace.
 - **Manage files:** rename, delete, make folders, copy paths, sort by name, date or size.
 - **Get around fast:** type a path with completion, or use the back and forward buttons of your mouse.

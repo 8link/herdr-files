@@ -14,7 +14,7 @@ Click a terminal, then **Transfer** in the tab bar. Or right-click the terminal 
 | View a file | Double-click it. Its [icon](#file-icons) tells whether that works. |
 | Go to a path | Click the address (or Ctrl+L), type or paste the path, press Enter. A file opens as a preview. |
 | Download | Tick files and folders, then **Download**. Or right-click one. |
-| See both computers | **[Second panel](#second-panel-both-computers-side-by-side)**, then drag from one side to the other. |
+| Copy or move between two computers or folders | **[Second panel](#second-panel-any-two-computers-side-by-side)**, then drag from one side to the other. |
 | Send | Drop files and folders on the window. Or **Send…** (Windows and macOS: **Send files…**, **Send folder…**). |
 | Stop a copy | **Stop**. No half-copied file is left under the real name. |
 | Sort | **Name**, **Date** or **Size**; **Ascending** switches the order. |
@@ -24,20 +24,25 @@ Click a terminal, then **Transfer** in the tab bar. Or right-click the terminal 
 If something with the same name is already there, you choose: skip it, keep both, or replace it. Folders are merged: files with the same name
 are replaced, others stay. The sorting and window size are remembered.
 
-## Second panel: both computers side by side
+## Second panel: any two computers side by side
 
-![Files of this computer on the left and of the server on the right, with two of them being dragged](two-panels.png)
+![A server on the left and this computer on the right, with the menu to copy or move what was dragged](two-panels.png)
 
-**Second panel** at the top shows the files of your computer beside those of the server.
+**Second panel** at the top shows two lists beside each other: at first your computer and the server.
 
-- **Drag** files or folders to the other side to copy them into the folder shown there. This works both ways. Tick several to drag them together.
-- It always copies and never moves. If a name is taken, you are asked as usual. Esc cancels a drag.
-- **Send** and **Download** do the same for what is ticked, without asking where to.
+- **Choose whose files a list shows** with the button above it: this computer or any machine you added to Herdr, with its address. Any two will do: a server on
+  the left and your computer on the right, two folders of your computer, two folders of one server, or two servers.
+- **Drag** files or folders to the other side to copy them into the folder shown there. Tick several to drag them together.
+- **Drag with the right button** and let go to choose: **Copy**, **Move** or **Cancel**. Esc cancels a drag.
+- If a name is taken, you are asked as usual. A copy into the same folder gets a new name, such as `notes (2).md`.
+- **Copy →** and **← Copy** at the bottom do the same for what is ticked.
 - The right-click menu works on both sides: preview, copy path, rename, new folder and delete.
-- Files dropped from another program are sent when you drop them on the server's side.
-- The second panel and its folder are remembered. Press the button again to hide it.
-- Docked, there is no room for two: the button takes the window out of the panel and shows both.
-- For a terminal on your own computer there is no second panel.
+- Files dropped from another program go to the list you drop them on, if it shows a server.
+- What is on the left and on the right is remembered, with the folders. The list of the machine your terminal runs on opens where that terminal is.
+- Press **Second panel** again to go back to one list. Docked, there is no room for two: the button takes the window out of the panel and shows both.
+
+**Moving** deletes the original only after all of it was copied. If something could not be copied, or changed meanwhile, the original stays and the window says so.
+Home folders, system folders and whole disks can't be moved. Between two servers the files pass through your computer, which needs room for them for a while.
 
 ## Dock on the right, or float
 

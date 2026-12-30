@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
 import { join } from "node:path";
-import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, freePaths, guestPaths, onWindowsDisk, rename, remove, countIn, makeFolder, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, openPreviews, dropPreview, addressPath, projectFolder, whatIs, suggest, sortEntries, sizeText, dateText, transfer, cancel, abandon } from "../mods/file-transfer/transfer.js";
+import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, freePaths, guestPaths, onWindowsDisk, rename, remove, countIn, makeFolder, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, openPreviews, dropPreview, addressPath, projectFolder, whatIs, suggest, sortEntries, sizeText, dateText, transfer, carry, lies, machines, cancel, abandon } from "../mods/file-transfer/transfer.js";
 
 const ON = "box";
 let root, sshd, port, machine, host, slow = false, started = [];
@@ -38,10 +38,13 @@ before(async () => {
     exec: (cmd, args, o) => run(cmd, args, o),
     hc: async (args) => {
       if (args[0] === "machine") return { code: 0, stderr: "", stdout: JSON.stringify({ machines: [{ name: ON, target: `${os.userInfo().username}@127.0.0.1:${port}`, via: false }, { name: "tube", target: "x", via: true }] }) };
+      // Another machine is this one too.
+      const away = args.indexOf("--on");
+      if (away > 0) args = args.toSpliced(away, 2);
       const i = args.indexOf("scp");
       if (i > 0) args = [...args.slice(0, i + 1), "-F", join(root, "ssh_config"), ...(slow ? ["-l", "4000"] : []), ...args.slice(i + 1)];
       const r = await run("hc", args);
-      if (i > 0 && r.code === 0) started.push(JSON.parse(r.stdout).address);
+      if (args[0] === "run" && r.code === 0) started.push(JSON.parse(r.stdout).address);
       return r;
     },
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -473,4 +476,91 @@ test("a window that goes away stops an scp that was only just starting", async (
     assert.deepEqual((await done).map((r) => r.ok), [false]);
     assert.deepEqual(fs.readdirSync(b), []);
   } finally { slow = false; }
+});
+
+// Every way there is: on this computer, on a machine, to one, from one, and from one to another.
+const other = () => ({ ...machine, name: "box2" });
+const WAYS = { "on this computer": () => [null, null], "on a machine": () => [machine, machine], "to a machine": () => [null, machine], "from a machine": () => [machine, null], "between machines": () => [machine, other()] };
+const parts = (d) => fs.readdirSync(d, { recursive: true }).filter((n) => n.includes(".herdr-part"));
+const waiting = () => fs.readdirSync("/var/tmp").filter((n) => n.startsWith("herdr-files."));
+
+for (const [way, ends] of Object.entries(WAYS)) for (const move of [false, true]) test(`${move ? "moves" : "copies"} ${way}`, async () => {
+  const a = folder(`carry it's ${way} ${move}`), b = folder(`carry to [1] ${way} ${move}`), before = waiting();
+  const make = () => {
+    fs.mkdirSync(join(a, "dir ż/deep/empty"), { recursive: true });
+    fs.writeFileSync(join(a, "dir ż/deep/-x"), "x");
+    fs.writeFileSync(join(a, "dir ż/same"), "new");
+    if (!fs.existsSync(join(a, "dir ż/link"))) fs.symlinkSync("deep", join(a, "dir ż/link"));
+    for (const n of ["one", "two", "three"]) fs.writeFileSync(join(a, n), "new");
+  };
+  const go = (list) => carry(host, ...ends(), list.map(([n, folder, replace]) => ({ from: join(a, n), to: join(b, n), folder, replace, size: 3 })), {}, () => {}, move);
+  make();
+  assert.deepEqual(await go([["dir ż", true, false], ["one", false, false]]), [{ ok: true }, { ok: true }]);
+  assert.deepEqual(fs.readdirSync(b, { recursive: true }).sort(), ["dir ż", "dir ż/deep", "dir ż/deep/-x", "dir ż/deep/empty", "dir ż/link", "dir ż/link/-x", "dir ż/link/empty", "dir ż/same", "one"]);
+  assert.equal(fs.readlinkSync(join(b, "dir ż/link")), "deep");
+  assert.deepEqual(fs.readdirSync(a).sort(), move ? ["three", "two"] : ["dir ż", "one", "three", "two"]);
+  // Taken: not without being asked, and then the original stays. Merged: what else is there stays.
+  make();
+  fs.writeFileSync(join(b, "two"), "old"); fs.writeFileSync(join(b, "three"), "old");
+  fs.writeFileSync(join(b, "dir ż/mine"), "mine"); fs.writeFileSync(join(b, "dir ż/same"), "old");
+  const r = await go([["two", false, false], ["three", false, true], ["dir ż", true, true], ["one", false, false]]);
+  assert.deepEqual(r.map((x) => [x.ok, x.warning]), [[false, undefined], [true, undefined], [true, undefined], [false, undefined]], JSON.stringify(r));
+  assert.deepEqual(["two", "three", "dir ż/mine", "dir ż/same"].map((n) => fs.readFileSync(join(b, n), "utf8")), ["old", "new", "mine", "new"]);
+  assert.deepEqual(fs.readdirSync(a).sort(), move ? ["one", "two"] : ["dir ż", "one", "three", "two"]);
+  assert.deepEqual([parts(a), parts(b), waiting()], [[], [], before]);
+});
+
+test("keeps the original when it was changed while it was moved, or not all could be copied", async () => {
+  const a = folder("moving"), b = folder("moved");
+  fs.mkdirSync(join(a, "dir"));
+  fs.writeFileSync(join(a, "dir/x"), "x");
+  let [r] = await carry(host, null, machine, [{ from: join(a, "dir"), to: join(b, "dir"), folder: true, replace: false }], {}, (_i, now) => {
+    if (now.state === "unpacking") fs.writeFileSync(join(a, "dir/late"), "late");
+  }, true);
+  assert.deepEqual([r.ok, r.warning], [true, "it was changed while it was copied"]);
+  assert.deepEqual(fs.readdirSync(join(a, "dir")).sort(), ["late", "x"]);
+  assert.deepEqual(fs.readdirSync(join(b, "dir")), ["x"]);
+  // The home folder is not even renamed.
+  const home = { ...host, exec: (cmd, args, o) => run("env", [`HOME=${join(a, "dir")}`, cmd, ...args], o) };
+  [r] = await carry(home, null, null, [{ from: join(a, "dir"), to: join(b, "home"), folder: true, replace: false }], {}, () => {}, true);
+  assert.match(r.error, /not moved: this is your home folder/);
+  assert.ok(fs.existsSync(join(a, "dir/late")));
+  // Over the folder that holds it.
+  fs.mkdirSync(join(a, "in/in/in"), { recursive: true });
+  fs.writeFileSync(join(a, "in/in/in/y"), "y");
+  for (const to of [null, machine]) {
+    [r] = await carry(host, null, to, [{ from: join(a, "in/in"), to: join(a, "in"), folder: true, replace: true }], {}, () => {}, true);
+    assert.match(r.error, /holds it/);
+    assert.ok(fs.existsSync(join(a, "in/in/in/y")));
+  }
+  assert.deepEqual([parts(a), parts(b)], [[], []]);
+});
+
+test("knows a folder's own things, and a folder that would go into itself, by any path", async () => {
+  const d = folder("lies"), deep = join(d, "dir/deep");
+  fs.mkdirSync(deep, { recursive: true });
+  fs.writeFileSync(join(d, "f"), "");
+  fs.symlinkSync("dir", join(d, "alias"));
+  const paths = [join(d, "f"), join(d, "dir"), join(d, "alias")];
+  for (const to of [null, ON]) {
+    assert.deepEqual(await lies(host, null, paths, to, d), ["here", "here", "here"]);
+    assert.deepEqual(await lies(host, null, paths, to, deep), ["apart", "around", "around"]);
+    assert.deepEqual(await lies(host, null, [join(d, "alias/deep"), join(d, "f")], to, join(d, "dir")), ["here", "apart"]);
+    assert.deepEqual(await lies(host, null, paths, to, folder("lies apart")), ["apart", "apart", "apart"]);
+  }
+  assert.deepEqual(parts(d), []);
+});
+
+test("stops a copy on one machine and leaves nothing half done", async () => {
+  const a = folder("stop-a"), b = folder("stop-b"), job = {};
+  execFileSync("mkfifo", [join(a, "never ends")]);
+  const done = carry(host, machine, machine, [{ from: join(a, "never ends"), to: join(b, "x"), replace: false }, { from: join(a, "never ends"), to: join(b, "y"), replace: false }], job, () => {}, false);
+  while (!job.terminal) await host.sleep(20);
+  await cancel(host, job);
+  assert.deepEqual((await done).map((r) => r.error), ["Cancelled", "Cancelled"]);
+  assert.deepEqual(fs.readdirSync(b), []);
+});
+
+test("lists the machines with their addresses", async () => {
+  assert.deepEqual(await machines(host), [{ name: ON, address: `${os.userInfo().username}@127.0.0.1:${port}` }, { name: "tube", address: "own connection" }]);
 });

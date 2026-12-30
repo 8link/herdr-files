@@ -106,10 +106,16 @@ export async function onWindowsDisk(host, folder) {
   return /^[a-z]:/i.test(r.stdout) || /^\\\\(?!wsl\.localhost\\|wsl\$\\)/i.test(r.stdout);
 }
 
+async function allMachines(host) {
+  return JSON.parse(check(await host.hc(["machine", "ls", "--json"]), "Cannot list machines").stdout).machines ?? [];
+}
+
+/** The machines there are to choose from: [{ name, address }]. */
+export const machines = async (host) => (await allMachines(host)).map((m) => ({ name: m.name, address: m.via || !m.target ? "own connection" : m.target.replace(/^ssh:\/\//, "") }));
+
 /** The SSH address of a machine from `hc machine ls`. */
 export async function findMachine(host, name) {
-  const r = check(await host.hc(["machine", "ls", "--json"]), "Cannot list machines");
-  const machine = (JSON.parse(r.stdout).machines ?? []).find((m) => m.name === name);
+  const machine = (await allMachines(host)).find((m) => m.name === name);
   if (!machine) throw new Error(`Machine "${name}" is not in hc machine ls`);
   if (machine.via || !machine.target) throw new Error(`"${name}" is connected with a custom command (--via), not SSH, so scp cannot reach it`);
   return { name, ...parseTarget(machine.target) };
@@ -499,6 +505,14 @@ for p; do
 done
 `;
 
+const IS_KEPT = "this is your home folder or part of the system, or a folder that holds them";
+/** Throws if one of these is never deleted, and so not moved either. */
+async function mayGo(host, on, paths) {
+  const r = onWindows(host, on) ? await tryPowershell(host, `$all = @(${paths.map(quote).join(",")})\n${KEEP_WINDOWS}`) : await sh(host, on, `${KEEP}exit 0`, paths);
+  if (r.code === KEPT) throw new Error(`not moved: ${IS_KEPT}`);
+  check(r, "Cannot move this");
+}
+
 /** Deletes files, or folders with all that is in them, on a machine. Of a link, only the link. */
 export async function remove(host, on, paths, isFolder) {
   if (!paths.length) return;
@@ -512,7 +526,7 @@ foreach ($p in $all) { $d = New-Object IO.DirectoryInfo $p; if (-not ($d.Attribu
     r = await tryPowershell(host, `$all = @(${paths.map(quote).join(",")})\n${KEEP_WINDOWS}${script}`, 600000);
   // Without -r, a file that has become a folder meanwhile stays. Another disk or server mounted there is not emptied.
   } else r = await sh(host, on, `${KEEP}${isFolder ? "o=; case $(rm --help 2>&1) in *preserve-root*=all*) o='--one-file-system --preserve-root=all' ;; *one-file-system*) o=--one-file-system ;; esac\nrm -rf $o" : "rm -f"} -- "$@"`, paths, 600000);
-  if (r.code === KEPT) throw new Error("Nothing was deleted: this is your home folder or part of the system, or a folder that holds them");
+  if (r.code === KEPT) throw new Error(`Nothing was deleted: ${IS_KEPT}`);
   check(r, "Cannot delete");
 }
 
@@ -709,25 +723,27 @@ function tarResult(r, what) {
   return words[0] ?? "some of it could not be copied";
 }
 
+// A new private folder for what is on its way.
+async function temporary(host, on) {
+  const windows = onWindows(host, on);
+  const made = check(windows
+    ? await tryPowershell(host, "$d = [IO.Path]::Combine([IO.Path]::GetTempPath(), 'herdr-files-' + [guid]::NewGuid().ToString('N')); [void][IO.Directory]::CreateDirectory($d); $d")
+    // Not /tmp, which is often in memory.
+    : await sh(host, on, "umask 077; mktemp -d /var/tmp/herdr-files.XXXXXXXX"), "Cannot make a temporary folder").stdout.trim();
+  if (!(windows ? /[\\/]herdr-files-[0-9a-f]{32}$/ : /^\/var\/tmp\/herdr-files\.[A-Za-z0-9]+$/).test(made)) throw new Error("Cannot make a temporary folder");
+  return made;
+}
+
 /** Packs a folder into a file in a new private folder. Resolves with { folder, archive, warning }. */
 async function pack(host, on, from) {
-  if (onWindows(host, on)) {
-    const made = check(await tryPowershell(host, "$d = [IO.Path]::Combine([IO.Path]::GetTempPath(), 'herdr-files-' + [guid]::NewGuid().ToString('N')); [void][IO.Directory]::CreateDirectory($d); $d"), "Cannot make a temporary folder").stdout.trim();
-    if (!/[\\/]herdr-files-[0-9a-f]{32}$/.test(made)) throw new Error("Cannot make a temporary folder");
-    const packed = { folder: made, archive: joinPath(made, "folder.tar.gz", true), warning: null };
-    try {
-      packed.warning = tarResult(await powershell(host, `${WINDOWS_TAR}Set-Location -LiteralPath ${quote(from)}; & $tar -czf ${quote(packed.archive)} .; if ($LASTEXITCODE) { exit 9 }`, LONG), "Cannot pack this folder");
-    } catch (e) { await unpacked(host, on, made); throw e; }
-    return packed;
-  }
-  // Not /tmp, which is often in memory.
-  const made = check(await sh(host, on, "umask 077; mktemp -d /var/tmp/herdr-files.XXXXXXXX"), "Cannot make a temporary folder").stdout.trim();
-  if (!/^\/var\/tmp\/herdr-files\.[A-Za-z0-9]+$/.test(made)) throw new Error("Cannot make a temporary folder");
-  const packed = { folder: made, archive: `${made}/folder.tar.gz`, warning: null };
+  const windows = onWindows(host, on), folder = await temporary(host, on);
+  const packed = { folder, archive: joinPath(folder, "folder.tar.gz", windows), warning: null };
   try {
-    packed.warning = tarResult(await sh(host, on, `${TAR}cd -- "$1" || exit 1
+    packed.warning = tarResult(windows
+      ? await powershell(host, `${WINDOWS_TAR}Set-Location -LiteralPath ${quote(from)}; & $tar -czf ${quote(packed.archive)} .; if ($LASTEXITCODE) { exit 9 }`, LONG)
+      : await sh(host, on, `${TAR}cd -- "$1" || exit 1
 tar -czf "$2" . || exit 9`, [from, packed.archive], LONG), "Cannot pack this folder");
-  } catch (e) { await unpacked(host, on, made); throw e; }
+  } catch (e) { await unpacked(host, on, folder); throw e; }
   return packed;
 }
 
@@ -784,7 +800,7 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 
 async function labelled(host) {
   const list = JSON.parse(check(await host.hc(["ls", "--all", "--json"]), "hc ls failed").stdout);
-  return (Array.isArray(list) ? list : list.terminals ?? []).filter((t) => t.argv?.[0] === "scp" && /^[a-z0-9]{12,}$/.test(t.labels?.[LABEL] ?? ""));
+  return (Array.isArray(list) ? list : list.terminals ?? []).filter((t) => ["scp", "sh", "powershell"].includes(t.argv?.[0]) && /^[a-z0-9]{12,}$/.test(t.labels?.[LABEL] ?? ""));
 }
 
 /** For a window going away: also finds an scp whose start was still under way. */
@@ -803,13 +819,11 @@ export async function sweep(host) {
     if (t.state === "finished" && t.finished_ms < Date.now() - 60000) await host.hc(["rm", t.address]);
 }
 
-// scp runs in an hc terminal: `exec` ends programs after 10 minutes, and a
-// terminal makes scp print its progress.
-async function scp(host, machine, from, to, job, progress) {
+// Copying runs in an hc terminal: `exec` ends programs after 10 minutes, and a terminal makes scp print its progress.
+// `look` gets what is on that terminal, each time.
+async function runLong(host, on, argv, job, what, look) {
   if (job.cancelled) throw new Cancelled();
-  const run = check(await host.hc(["run", "--json", "--bg", "--no-notify", "--no-parent", "--label", `${LABEL}=${job.id ??= newId()}`, "--",
-    "scp", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15",
-    ...(machine.port ? ["-P", machine.port] : []), "--", from, to]), "Cannot start scp");
+  const run = check(await host.hc(["run", "--json", "--bg", "--no-notify", "--no-parent", ...(on ? ["--on", on] : []), "--label", `${LABEL}=${job.id ??= newId()}`, "--", ...argv]), `Cannot start ${what}`);
   const terminal = JSON.parse(run.stdout).address;
   job.terminal = terminal;
   try {
@@ -827,11 +841,9 @@ async function scp(host, machine, from, to, job, progress) {
       const text = await host.hc(["read", "--lines", "20", terminal]).then((r) => (r.code === 0 ? r.stdout : ""), () => "");
       if (state.state === "finished") {
         if (state.exit_code === 0) return;
-        throw new Error(lastWords(text) || `scp failed (exit ${state.exit_code ?? "unknown"})`);
+        throw new Error(lastWords(text) || `${what} failed (exit ${state.exit_code ?? "unknown"})`);
       }
-      // "photo.jpg   45%   12MB   3.4MB/s   00:13 ETA"
-      const now = [...text.matchAll(/(\d+)%(?:\s+\S+\s+([\d.]+\s?[KMGT]?B\/s)(?:\s+([\d:]+)\s+ETA)?)?/g)].pop();
-      if (now) progress({ percent: Number(now[1]), speed: now[2]?.replace(/\s?([KMGT]?B)/, " $1"), left: now[3] });
+      await look(text);
     }
   } finally {
     job.terminal = null;
@@ -839,6 +851,13 @@ async function scp(host, machine, from, to, job, progress) {
     await host.hc(["rm", terminal]).catch(() => {});
   }
 }
+
+const scp = (host, machine, from, to, job, progress) => runLong(host, null,
+  ["scp", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15", ...(machine.port ? ["-P", machine.port] : []), "--", from, to], job, "scp", (text) => {
+    // "photo.jpg   45%   12MB   3.4MB/s   00:13 ETA"
+    const now = [...text.matchAll(/(\d+)%(?:\s+\S+\s+([\d.]+\s?[KMGT]?B\/s)(?:\s+([\d:]+)\s+ETA)?)?/g)].pop();
+    if (now) progress({ percent: Number(now[1]), speed: now[2]?.replace(/\s?([KMGT]?B)/, " $1"), left: now[3] });
+  });
 
 /** Stops the running copy; `transfer` then cleans up and returns. */
 export async function cancel(host, job) {
@@ -906,6 +925,179 @@ export async function transfer(host, machine, direction, files, job, update = ()
   } finally {
     // Only links live in there, so nothing they point at is touched.
     await sh(host, on, 'for l in "$1"/*; do [ -L "$l" ] && rm -f -- "$l"; done; rmdir -- "$1"', [stage]).catch(() => {});
+  }
+  return results;
+}
+
+const folderOf = (path, windows) => path.slice(0, nameStart(path, windows)) || path;
+
+/**
+ * How things on one machine lie to a folder they are to go into, on the same or another machine: for each path "apart",
+ * "here" (it is in that folder already) or "around" (the folder is in it). Paths and machine names don't tell: links and
+ * mounts, letters of either case, one computer under two names. So a new empty folder is made there, and looked for here.
+ */
+export async function lies(host, from, paths, to, folder) {
+  const made = await privateFolder(host, to, folder), name = baseName(made, onWindows(host, to));
+  try {
+    const r = check(onWindows(host, from)
+      ? await tryPowershell(host, `foreach ($p in @(${paths.map(quote).join(",")})) { $n = ${quote(name)}
+  if ([IO.Directory]::Exists([IO.Path]::Combine([IO.Path]::GetDirectoryName($p), $n))) { 'here'; continue }
+  $found = $false; $left = New-Object Collections.Generic.Stack[string]; if ([IO.Directory]::Exists($p)) { $left.Push($p) }
+  while ($left.Count -and -not $found) { try { $all = (New-Object IO.DirectoryInfo $left.Pop()).GetDirectories() } catch { continue }; foreach ($d in $all) { if ($d.Name -eq $n) { $found = $true; break }; if (-not ($d.Attributes -band 1024)) { $left.Push($d.FullName) } } }
+  if ($found) { 'around' } else { 'apart' } }`, 120000)
+      // What can't be read is not copied either, so that is no error here.
+      : await sh(host, from, `n=$1; shift
+for p; do if [ -d "\${p%/*}/$n" ]; then echo here; elif [ -d "$p" ] && [ -n "$(find -H "$p" -type d -name "$n" -print 2>/dev/null | head -n 1)" ]; then echo around; else echo apart; fi; done`, [name, ...paths], 120000), "Cannot check the folders");
+    const out = r.stdout.trim().split(/\s+/);
+    if (out.length !== paths.length || out.some((k) => !["here", "around", "apart"].includes(k))) throw new Error("Cannot check the folders");
+    return out;
+  } finally {
+    await (onWindows(host, to) ? powershell(host, `[IO.Directory]::Delete(${quote(made)})`) : sh(host, to, 'rmdir -- "$1"', [made])).catch(() => {});
+  }
+}
+
+// Now, by the clock of a machine's own disk, to tell later whether something was changed since. A file, or on Windows a number.
+async function now(host, on) {
+  if (onWindows(host, on)) return check(await tryPowershell(host, "[string][DateTime]::UtcNow.Ticks"), "Cannot read the time").stdout.trim();
+  return `${await temporary(host, on)}/now`;
+}
+const mark = (host, on, since) => onWindows(host, on) ? null : sh(host, on, ': > "$1"', [since]).then((r) => check(r, "Cannot make a temporary file"));
+
+// Whether something in there was changed since. If that can't be told, it was.
+async function changed(host, on, path, since) {
+  const r = await (onWindows(host, on)
+    ? tryPowershell(host, `$t = [long]${since}; $left = New-Object Collections.Generic.Stack[IO.FileSystemInfo]
+if ([IO.Directory]::Exists(${quote(path)})) { $left.Push((New-Object IO.DirectoryInfo ${quote(path)})) } else { $left.Push((New-Object IO.FileInfo ${quote(path)})) }
+while ($left.Count) { $e = $left.Pop(); if (-not $e.Exists -or $e.LastWriteTimeUtc.Ticks -ge $t) { 'changed'; exit 0 }
+  if ($e -is [IO.DirectoryInfo] -and -not ($e.Attributes -band 1024)) { foreach ($x in $e.GetFileSystemInfos()) { $left.Push($x) } } }
+'same'`, LONG)
+    : sh(host, on, `a=$(find -H "$1" -newer "$2" -print) || exit 1
+[ -z "$a" ] && echo same`, [path, since], LONG)).catch(() => null);
+  return !(r?.code === 0 && r.stdout.trim() === "same");
+}
+
+// Whether a rename does it: from one folder to another on the same disk.
+async function sameDisk(host, on, path, folder) {
+  const r = onWindows(host, on)
+    ? await tryPowershell(host, `if ([IO.Path]::GetPathRoot(${quote(path)}) -eq [IO.Path]::GetPathRoot(${quote(folder)})) { 'same' }`)
+    : await sh(host, on, `a=$(stat -c %d -- "$1" 2>/dev/null || stat -f %d -- "$1") && b=$(stat -L -c %d -- "$2" 2>/dev/null || stat -L -f %d -- "$2") && [ "$a" = "$b" ] && echo same`, [path, folder]);
+  return r.code === 0 && r.stdout.trim() === "same";
+}
+
+// Copies on one machine, without scp. Like the others: into a private folder first, and only then to its name.
+async function copyWithin(host, on, file, job, update) {
+  const windows = onWindows(host, on), folder = await privateFolder(host, on, folderOf(file.to, windows)), part = joinPath(folder, "part", windows);
+  try {
+    update({ state: "copying" });
+    // /SJ and /SL: links stay links. From 4 on, robocopy's exit codes say that something is missing.
+    const robocopy = (from, to) => `robocopy ${quote(from)} ${quote(to)} /E /COPY:DAT /DCOPY:DAT /SJ /SL /IS /IT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP; if ($LASTEXITCODE -ge 4) { exit 1 }`;
+    const step = windows
+      ? (script) => runLong(host, on, ["powershell", "-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference = 'Stop'; try { ${script} } catch { $_.Exception.GetBaseException().Message; exit 1 }; exit 0`], job, "the copy", () => {})
+      : (script, args) => runLong(host, on, ["sh", "-c", script, "herdr-files", ...args], job, "the copy", async () => {
+        if (file.folder || !file.size) return;
+        const r = await sh(host, on, 'stat -c %s -- "$1" 2>/dev/null || stat -f %z -- "$1"', [part]).catch(() => null);
+        if (r?.code === 0) update({ state: "copying", percent: Math.min(100, Math.floor(100 * Number(r.stdout) / file.size)) });
+      });
+    if (windows) await step(file.folder ? robocopy(file.from, part) : `[IO.File]::Copy(${quote(file.from)}, ${quote(part)})`);
+    // Of a link that was picked, what it points to; links in a folder stay links.
+    else await step(file.folder ? 'cp -pRH -- "$1" "$2"' : 'cp -p -- "$1" "$2"', [file.from, part]);
+    if (job.cancelled) throw new Cancelled();
+    if (!file.folder || !file.replace) return await finish(host, on, part, file.to, file.replace, undefined, file.folder ? "Directory" : "File");
+    if (windows) await step(robocopy(part, file.to));
+    // Without ".": the folder that is there keeps its own permissions.
+    else await step(`${TAR}cd -- "$1" || exit 1
+to=$2; set --
+for p in * .[!.]* ..?*; do if [ -e "$p" ] || [ -L "$p" ]; then set -- "$@" "./$p"; fi; done
+[ $# = 0 ] && exit 0
+{ tar -cf - "$@" || echo failed > ../failed; } | (cd -- "$to" && tar -xpf -) && [ ! -e ../failed ]`, [part, file.to]);
+  } finally {
+    // robocopy keeps files read-only, and Windows then doesn't delete them.
+    if (windows) await remove(host, on, [folder], true).catch(() => {});
+    else await unpacked(host, on, folder);
+  }
+}
+
+// Copies from one machine to another through this computer, as they may not reach each other. A folder stays packed on the way.
+async function relay(host, from, to, file, job, update) {
+  const windows = Boolean(host.windows), made = await temporary(host, null), here = joinPath(made, "part", windows);
+  const leg = async (machine, direction, a, b, replace, share) => {
+    const [r] = await transfer(host, machine, direction, [{ from: a, to: b, replace }], job, (_i, now) => {
+      if (now.state === "copying") update({ ...now, left: undefined, percent: share + Math.floor((now.percent ?? 0) / 2) });
+    });
+    if (!r.ok) throw r.error === "Cancelled" ? new Cancelled() : new Error(r.error);
+  };
+  let packed = null, folder = null;
+  try {
+    if (file.folder) {
+      update({ state: "packing" });
+      packed = await pack(host, from.name, file.from);
+    }
+    await leg(from, "download", packed?.archive ?? file.from, here, false, 0);
+    if (!packed) return void await leg(to, "send", here, file.to, file.replace, 50);
+    folder = await privateFolder(host, to.name, folderOf(file.to, false));
+    const archive = joinPath(folder, "part", false);
+    await leg(to, "send", here, archive, false, 50);
+    update({ state: "unpacking" });
+    const warning = await unpack(host, to.name, folder, archive, file.to, file.replace);
+    return packed.warning ?? warning;
+  } finally {
+    await unpacked(host, null, made);
+    if (packed) await unpacked(host, from.name, packed.folder);
+    if (folder) await unpacked(host, to.name, folder);
+  }
+}
+
+/**
+ * Copies or moves between any two machines, or on one. As `transfer`, but:
+ *   from, to  machines as findMachine gives them, or null for this computer. For the same one twice { name } is enough
+ *   move      deletes each original once all of it is there. It stays, with a warning, if something is missing or it was changed meanwhile
+ * What `lies` says of the files must be "apart".
+ */
+export async function carry(host, from, to, files, job, update = () => {}, move = false) {
+  const on = from?.name ?? null, into = to?.name ?? null, same = on === into;
+  if (!same && !move && !(from && to)) return transfer(host, from ?? to, from ? "download" : "send", files, job, update);
+  const results = files.map(() => ({ ok: false, error: "Cancelled" }));
+  for (const [i, file] of files.entries()) {
+    if (job.cancelled) break;
+    // Done is only what is done with the original too.
+    const say = (change) => { if (change.state !== "done" && change.state !== "failed") update(i, change); };
+    let since = null;
+    try {
+      say({ state: file.folder && !same ? "packing" : "copying" });
+      if (move) await mayGo(host, on, [file.from]);
+      // Merged into a folder that holds the original, it could be deleted with it.
+      if (move && file.folder && file.replace && (await lies(host, into, [file.to], on, folderOf(file.from, onWindows(host, on))))[0] === "around") throw new Error("a folder can't be moved over one that holds it");
+      // Not to replace something on Windows: that would leave "name.old" beside the original for a moment, maybe over another file.
+      if (move && same && !(file.replace && (file.folder || onWindows(host, on))) && await sameDisk(host, on, file.from, folderOf(file.to, onWindows(host, on)))) {
+        if (job.cancelled) throw new Cancelled();
+        await finish(host, on, file.from, file.to, file.replace, "Cannot move this", file.folder ? "Directory" : "File");
+      } else {
+        if (move) { since = await now(host, on); await mark(host, on, since); }
+        let warning = null;
+        if (same) await copyWithin(host, on, file, job, say);
+        else if (from && to) warning = await relay(host, from, to, file, job, say);
+        else {
+          const [r] = await transfer(host, from ?? to, from ? "download" : "send", [file], job, (_i, change) => say(change));
+          if (!r.ok) throw r.error === "Cancelled" ? new Cancelled() : new Error(r.error);
+          warning = r.warning ?? null;
+        }
+        if (move && !warning) {
+          say({ state: "removing" });
+          if (await changed(host, on, file.from, since)) warning = "it was changed while it was copied";
+          else await remove(host, on, [file.from], Boolean(file.folder)).catch((e) => { warning = String(e?.message ?? e); });
+        }
+        if (warning) results[i].warning = warning;
+      }
+      results[i] = { ok: true, ...(results[i].warning ? { warning: results[i].warning } : {}) };
+      update(i, { state: "done", warning: results[i].warning ?? null });
+    } catch (e) {
+      const error = String(e?.message ?? e);
+      results[i] = { ok: false, error };
+      update(i, { state: "failed", error });
+      if (e instanceof Cancelled || job.cancelled) break;
+    } finally {
+      if (since && !onWindows(host, on)) await unpacked(host, on, folderOf(since, false).replace(/\/$/, ""));
+    }
   }
   return results;
 }
