@@ -1,6 +1,6 @@
 // The terminals a text of the Drawer can go to, and putting it there without Enter.
 
-import { spaces, panes, focused, run } from "herdr";
+import { spaces, panes, focused, run, exec, readTextFile, writeTextFile, window, settings } from "herdr";
 import { typed } from "./drawer.js";
 
 // Agents that have not reported anything to Herdr yet are only known by their program.
@@ -14,6 +14,19 @@ export function targets() {
     icon: p.program?.icon ?? null, tint: p.program?.tint ?? true, agent: p.program?.agent === true || AGENTS.has(p.program?.key), status: p.status, cwd: p.cwd, branch: p.branch, machine: s.machine,
   }))));
 }
+
+/** Where the project of a space is looked for: { on, folder, name }, or null for a space that is not open. Its first terminal's folder,
+ *  as Home in the Transfer window: the one on record is often another project's. */
+export function projectPlace(id) {
+  const space = spaces().find((s) => s.id === id);
+  if (!space) return null;
+  const machineOf = (address) => (address.includes("/") ? address.slice(0, address.indexOf("/")) : null);
+  const first = space.tabs.flatMap((x) => panes().filter((p) => p.tab === x.id && p.terminal && p.cwd)).find((p) => machineOf(p.terminal) === (space.machine ?? null));
+  return { on: space.machine ?? null, folder: first?.cwd ?? space.folder.replace(/^~(?=[\\/]|$)[\\/]*/, ""), name: space.name };
+}
+
+/** What project.js works with. */
+export const projectHost = () => ({ exec, read: readTextFile, write: writeTextFile, windows: window()?.platform === "windows" && !settings()?.wsl });
 
 /** The one with that address, else the one in use, else one of the shown space. */
 export function targetOf(list, address) {

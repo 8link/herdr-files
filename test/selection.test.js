@@ -19,7 +19,7 @@ test("reads the selected cells, in either direction and over wrapped rows", () =
   assert.equal(selectedText(at(1, 7, 1, 7), read), "x");
   assert.equal(selectedText(at(1, 0, 2, 5), read), "/srv/日x/long.txt");
   assert.equal(selectedText(null, read), "");
-  assert.equal(selectedText(at(0, 0, 500, 0), read), "");
+  assert.equal(selectedText(at(0, 0, 5000, 0), read), "");
   assert.equal(selectedText(at(0, 0, 0, 3), () => null), "");
 });
 

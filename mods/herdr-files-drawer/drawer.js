@@ -12,15 +12,16 @@ export const fileOf = (home, kind) => `${home.replace(/[\\/]+$/, "")}/data/herdr
 export const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 export const isBlank = (item) => !item.name.trim() && !item.text.trim();
 
+const plain = (line) => line.replace(/^\s*(#+|[-*>])\s+/, "").trim();
 /** What an item is called: its name, or else its first line. */
 export function titleOf(item) {
-  const line = item.name.trim() || (item.text.split("\n").find((l) => l.trim()) ?? "").replace(/^\s*(#+|[-*>])\s+/, "").trim();
+  const line = item.name.trim() || plain(item.text.split("\n").find((l) => l.trim()) ?? "");
   return line.slice(0, 120) || "Untitled";
 }
-/** The first line below the title. */
+/** The first line that is not the title. */
 export function aboutOf(item) {
   const lines = item.text.split("\n").map((l) => l.trim()).filter(Boolean);
-  return (lines[item.name.trim() ? 0 : 1] ?? "").slice(0, 160);
+  return (lines[lines.length && plain(lines[0]).slice(0, 120) === titleOf(item) ? 1 : 0] ?? "").slice(0, 160);
 }
 
 function parse(text) {

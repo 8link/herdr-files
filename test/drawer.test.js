@@ -60,7 +60,7 @@ test("drops the oldest deleted ones, and only those, for room", async () => {
 
 test("lists, names and copies", () => {
   const items = [item("a", "", "# Plan\n\nfirst step", { space: "s", changed: 3 }), item("b", "Review", "look at it", { changed: 2, pinned: true }), item("c", "x", "", { deleted: 9 }), item("d", "Old", "plan b", { changed: 1, used: 8 })];
-  assert.deepEqual([titleOf(items[0]), aboutOf(items[0]), aboutOf(items[1]), titleOf(item("", "", " "))], ["Plan", "first step", "look at it", "Untitled"]);
+  assert.deepEqual([titleOf(items[0]), aboutOf(items[0]), aboutOf(items[1]), titleOf(item("", "", " ")), aboutOf(item("", "Plan", "# Plan\nnext"))], ["Plan", "first step", "look at it", "Untitled", "next"]);
   const ids = (how) => listed(items, how).map((x) => x.id).join("");
   assert.deepEqual([ids(), ids({ query: "PLAN" }), ids({ space: "s" }), ids({ deleted: true }), ids({ query: "plan step" })], ["bda", "da", "a", "c", "a"]);
   assert.equal(twice(items, "b").name, "Review (copy)");

@@ -5,18 +5,18 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, theme, terminals, panes, focused, terminalRows } from "herdr";
+import { run, props, closeOverlay, theme, terminals, panes, spaces, focused, terminalRows } from "herdr";
 import { openTool, openWindow } from "./dock.js";
-import { selectedText, copiedText, webAddress } from "./selection.js";
+import { selectedText, copiedText, webAddress, PATH_ROWS } from "./selection.js";
 
-const TRANSFER = "transfer", LINE = "line", WEB = "web", COPY = "terminal.copy", PASTE = "terminal.paste";
+const TRANSFER = "transfer", LINE = "line", WEB = "web", SAVE = "save", COPY = "terminal.copy", PASTE = "terminal.paste";
 
 // The icon of an item, by the start of its text.
-const ICONS = [["Copy", "copy"], ["Preview", "preview"], ["Download", "download"], ["Paste", "paste"], ["Send files", "send"], ["Browse", "folder"], ["Rename", "rename"],
+const ICONS = [["Copy", "copy"], ["Save as note", "note"], ["Save as prompt", "prompt"], ["Preview", "preview"], ["Download", "download"], ["Paste", "paste"], ["Send files", "send"], ["Browse", "folder"], ["Rename", "rename"],
   ["Split right", "right"], ["Split down", "down"], ["Zoom", "zoom"], ["Send back", "back"], ["Close", "close"], ["", "mouse"]];
 const iconOf = ([label, does]) => (does === WEB ? "web" : ICONS.find(([start]) => label.startsWith(start))[1]);
 // Those for what is selected stand out.
-const standsOut = ([, does, args]) => does === COPY || does === PASTE || does === WEB || Boolean(args?.preview || args?.download);
+const standsOut = ([, does, args]) => does === COPY || does === PASTE || does === WEB || does === SAVE || Boolean(args?.preview || args?.download);
 
 const isFocused = ({ pane, terminal }) => { const f = focused(); return f?.pane === pane && (f.shown ?? f.terminal) === terminal; };
 
@@ -42,13 +42,15 @@ function items(byProgram) {
   const pane = panes().find((p) => p.pane === target.pane), inTab = Boolean(pane);
   // Herdr copies from and pastes into the focused pane, so only where that is sure to be this terminal.
   const reachable = inTab && (pane.terminal === target.terminal || isFocused(target));
-  const text = selected(term) || byProgram;
+  const selection = selected(term) || byProgram, text = selection.split("\n").length > PATH_ROWS ? "" : selection;
+  const space = spaces().find((s) => s.tabs.some((x) => x.id === pane?.tab))?.id ?? null;
+  const keep = selection ? [["Save as note…", SAVE, { kind: "notes", text: selection, space }], ["Save as prompt…", SAVE, { kind: "prompts", text: selection, space }]] : [];
   // Of any text: whether it names a file shows only when looked for.
   const url = webAddress(text);
   const preview = url ? [["Preview", WEB, url]] : text ? [["Preview", TRANSFER, { terminal: target.terminal, preview: text }]] : [];
   const download = text && !url && target.terminal?.includes("/") ? [["Download this file", TRANSFER, { terminal: target.terminal, download: text }]] : [];
   return [
-    ...(reachable ? [...preview, ...(term?.selection ? [["Copy", COPY]] : []), ...download, ["Paste", PASTE], [null, LINE]] : text ? [...preview, ...download, [null, LINE]] : []),
+    ...(reachable ? [...preview, ...(term?.selection ? [["Copy", COPY]] : []), ...download, ["Paste", PASTE], [null, LINE], ...(keep.length ? [...keep, [null, LINE]] : [])] : selection ? [...preview, ...download, ...keep, [null, LINE]] : []),
     ...(target.terminal?.includes("/")
       ? [["Send files…", TRANSFER, { terminal: target.terminal, action: "send" }], ["Download files…", TRANSFER, { terminal: target.terminal }], [null, LINE]]
       // On this computer there is nothing to transfer, but files to look at.
@@ -87,6 +89,7 @@ export default class TransferMenu extends View {
     closeOverlay(props()?.overlay);
     // In the browser of the computer this window is on, wherever the terminal is.
     if (item[1] === WEB) cx.open_url(item[2]);
+    else if (item[1] === SAVE) openWindow("herdr-files-drawer", { save: item[2] });
     // What is about a single file has a small window of its own.
     else if (item[1] === TRANSFER) (item[2].preview || item[2].download ? openWindow : openTool)("file-transfer", item[2]);
     else run(item[1], item[2]);
