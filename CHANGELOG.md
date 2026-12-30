@@ -4,7 +4,7 @@
 
 The first release. Six tools for the Herdr app, in its tab bar, right-click menus and command palette:
 
-- **Transfer:** browse, send, download, rename and delete files and folders on your computer and on SSH machines. Two panels show any two computers or folders side by side: drag to copy, drag with the right button to copy or move.
+- **Transfer:** browse, send, download, rename and delete files and folders on your computer and on SSH machines. Two panels show any two computers or folders side by side: drag to copy, drag with the right button to copy or move. Click a column to sort by name, size or date.
 - **Viewer and Preview:** Markdown, code, logs and images inside Herdr. Select a path in the terminal and right-click to open or download it.
 - **Agents:** the AI agents on a machine, with their instructions, skills, hooks and used limits. **Connect** lets them pass work to each other.
 - **Drawer:** notes for each space, local or in the project, and prompts to use again in any terminal or agent.

@@ -19,7 +19,10 @@ import { newImageFolder, dropImageFolder, sweepImages } from "./images.js";
 
 const message = (e) => String(e?.message ?? e);
 const LAST_FOLDER = "file-transfer.folder", SORT = "file-transfer.sort";
-const SORTS = [["name", "Name"], ["modified", "Date"], ["size", "Size"]];
+// The columns of a list, with the width of all but the first, and that where there is little room.
+const COLUMNS = [["name", "Name"], ["size", "Size", 72, 56], ["modified", "Date", 118, 42]];
+// Like ls: the day, or the year if it was another one.
+const shortDate = (date) => (date.startsWith(`${new Date().getFullYear()}-`) ? date.slice(5, 10) : date.slice(0, 4));
 const SIZE = "file-transfer.size", VIEW_SIZE = "file-transfer.view-size", START_SIZE = { width: 760, height: 640 }, LEAST = { width: 460, height: 400 };
 // With two lists. dock.js knows the first two as well.
 const TWO = { key: "file-transfer.size-two", start: { width: 1120, height: 680 }, least: { width: 720, height: 420 } };
@@ -28,12 +31,14 @@ const QUICK = { key: "file-transfer.quick-size", start: { width: 420, height: nu
 const MONO = "Geist Mono";
 const MENU_WIDTH = 190, MENU_ROW = 30, SUGGESTIONS = 8;
 // Where the address bar ends, from the top of the window.
-const ADDRESS_END = 92, ADDRESS_END_TWO = 160;
+const ADDRESS_END = 92, ADDRESS_END_TWO = 126;
 // Between the two lists.
 const GAP = 12;
-const sorting = () => {
-  const saved = shared(SORT);
-  return { by: SORTS.some(([by]) => by === saved?.by) ? saved.by : "name", descending: saved?.descending === true };
+// How a list is sorted: the second one has an order of its own.
+const sortKey = (second) => (second ? `${SORT}-side` : SORT);
+const sorting = (second) => {
+  const saved = shared(sortKey(second));
+  return { by: COLUMNS.some(([by]) => by === saved?.by) ? saved.by : "name", descending: saved?.descending === true };
 };
 const shorten = (names) => `${names.slice(0, 5).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}`;
 const placeName = (on) => on ?? "this computer";
@@ -1007,16 +1012,25 @@ export default class FileTransfer extends View {
         .child(div().id(`icon-${e.name}`).flex_none().when(e.kind === "f" && !local && !drag, (el) => el.tooltip(hint(e, pane.on))).child(icon(e, Boolean(local))))
         .child(div().flex_1().min_w(0).truncate().child(e.name))
         // "B" gets the width of "KB", so that the units are below each other too.
-        .child(figures(72, e.kind === "f" && e.size !== null ? sizeText(e.size).replace(/ B$/, " B\u00a0") : ""))
-        .when(!tight, (el) => el.child(figures(118, e.modified !== null ? dateText(e.modified) : "")));
+        .child(figures(tight ? 56 : 72, e.kind === "f" && e.size !== null ? sizeText(e.size).replace(/ B$/, " B\u00a0") : ""))
+        .child(figures(tight ? 42 : 118, e.modified === null ? "" : tight ? shortDate(dateText(e.modified)) : dateText(e.modified)));
     };
 
-    const sort = sorting();
-    const sortBy = (change, cx) => { setShared(SORT, { ...sort, ...change }); cx.notify(); };
-    const small = (id, label, on, onClick) =>
-      hold(h_flex().id(id)).h(24).px(9).flex_none().items_center().rounded(6).text_size(12).cursor_pointer()
-        .text_color(on ? t.foreground : t.muted).when(on, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => onClick(cx)).child(label);
+    // The names of the columns. A click sorts by one, another click turns the order round.
+    const header = (pane) => {
+      const second = pane === side, sort = sorting(second);
+      return h_flex().h(28).flex_none().px(14).gap(8).items_center().border_b_1().border_color(t.border)
+        .children(COLUMNS.map(([by, label, roomy, little]) => {
+          const width = tight ? little : roomy, on = sort.by === by, arrow = div().w(9).flex_none().text_color(t.accent).child(on ? (sort.descending ? "↓" : "↑") : "");
+          return hold(h_flex().id(`ft-sort-${by}`)).h(28).gap(4).items_center().text_size(12).cursor_pointer()
+            .accessibility_label(`Sort by ${label.toLowerCase()}`).tooltip(on ? "Click to turn the order round" : `Sort by ${label.toLowerCase()}`)
+            .text_color(on ? t.foreground : t.muted).when(on, (el) => el.font_medium()).hover((s) => s.text_color(t.accent))
+            // The biggest and the newest are what one looks for.
+            .on_click((_e, cx) => { setShared(sortKey(second), { by, descending: on ? !sort.descending : by !== "name" }); cx.notify(); })
+            .when(width === undefined, (el) => el.flex_1().min_w(0).pl(28).child(label).child(arrow))
+            .when(width !== undefined, (el) => el.w(width).flex_none().justify_end().child(arrow).child(label));
+        }));
+    };
 
     const address = this.address, addressEnd = side ? ADDRESS_END_TWO : ADDRESS_END, editable = local ? !local.loading : idle;
     const question = this.question, menu = idle ? this.menu : null, items = menu ? this.menuItems(menu) : [];
@@ -1063,15 +1077,10 @@ export default class FileTransfer extends View {
               .when(editable, (el) => el.cursor_text().tooltip("Click to type or paste a path").on_click((_e, cx) => this.editAddress(cx, pane)))
               .child(pane.folder?.path ?? "")))
         .child(refreshButton("ft-refresh", idle || Boolean(local), (cx) => pane.folder && this.open(pane.folder.path, cx, pane), tight).h(34));
-    const sortRow = h_flex().flex_none().items_center().gap(4)
-        .when(!narrow, (el) => el.child(div().pr(4).text_size(12).text_color(t.dim).child("Sort by")))
-        .children(SORTS.map(([by, label]) => small(`ft-sort-${by}`, label, sort.by === by, (cx) => sortBy({ by }, cx))))
-        .child(div().flex_1())
-        .when(!local, (el) => el.child(small("ft-previews", narrow ? "Previews" : "Previews folder", false, (cx) => this.previews(cx))))
-        .child(small("ft-order", `${sort.descending ? "↓" : "↑"}${narrow ? "" : sort.descending ? " Descending" : " Ascending"}`, false, (cx) => sortBy({ descending: !sort.descending }, cx)));
     const list = (pane) => {
       const { folder } = pane, parent = folder ? parentOf(folder.path, pane.windows) : null, target = Boolean(drag) && drag.over === pane && drag.pane !== pane;
-      return hold(v_flex().id("ft-list")).flex_1().min_h(0).p(6).rounded(9).border_1().border_color(target ? t.accent : t.border).bg(target ? `${t.accent}14` : t.background).overflow_y_scrollbar()
+      const { by, descending } = sorting(pane === side);
+      const rows = hold(v_flex().id("ft-list")).flex_1().min_h(0).p(6).overflow_y_scrollbar()
         // After an entry's own handler, so only where there is none.
         .when(idle && !local, (el) => el.on_mouse_down("right", () => { this.menu ??= { pane, entry: null, x: 0, y: 0, at: -1 }; }))
         .when(parent !== null, (el) => el.child(h_flex().id("ft-parent").h(28).flex_none().px(8).gap(8).items_center().rounded(7)
@@ -1079,10 +1088,12 @@ export default class FileTransfer extends View {
           .child(div().w(20).flex_none())
           .child(svg("mods/file-transfer/folder.svg").size(16).flex_none().text_color(t.accent))
           .child(div().flex_1().child(".."))))
-        .children(sortEntries(folder?.entries ?? [], sort.by, sort.descending).map(entry(pane)))
+        .children(sortEntries(folder?.entries ?? [], by, descending).map(entry(pane)))
         .when(Boolean(folder) && !folder.entries.length, (el) => el.child(div().p(8).text_color(t.dim).child("Empty folder")))
         .when(!folder && pane === side, (el) => el.child(div().p(8).text_color(t.dim).child(pane.busy ? `Opening ${placeName(pane.on)}…` : "Not available. Choose another computer above, or press Home to try again.")))
         .when(Boolean(folder?.limited), (el) => el.child(div().p(8).text_color(t.dim).child(`Only the first ${LIST_LIMIT} entries are shown`)));
+      return v_flex().flex_1().min_h(0).rounded(9).border_1().border_color(target ? t.accent : t.border).bg(target ? `${t.accent}14` : t.background).overflow_hidden()
+        .child(header(pane)).child(rows);
     };
     const dropped = (el, pane = this) => el.on_drop((event, cx) => {
       if (!idle || !pane.on || !event.paths.length) return;
@@ -1137,12 +1148,14 @@ export default class FileTransfer extends View {
       .when(!side, (el) => dropped(el))
       .child(titleBar(h_flex().id("ft-title"), "file-transfer", () => this.about(), this.wait).flex_none().items_center().gap(8)
         .child(div().flex_1().min_w(0).truncate().text_size(docked ? 14 : 15).font_semibold().child(local ? `${narrow ? "C" : "This computer: c"}hoose ${local.kind === "files" ? "what to send" : "where to save"}` : side ? "Files" : `Files on ${placeName(this.on)}${!narrow && machineAddress(this.on) ? `  ·  ${machineAddress(this.on)}` : ""}`))
+        .when(!local, (el) => el.child(headButton("ft-previews", "previews", "Previews folder", "Open the folder with the files you previewed, on this computer", narrow || size.width < 640)
+          .border_color(t.input).bg(t.raised).text_color(t.foreground)
+          .when(idle, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.previews(cx))).when(!idle, (el) => el.opacity(0.45))))
         .when(!local && (docked || props()?.main === true), (el) => el.child(headButton("ft-side", "panels", "Second panel", this.wait ?? (side ? "Back to one list" : `Two lists side by side, of any two computers${docked ? ", in a floating window" : ""}`), bare || narrow)
           .border_color(side ? `${t.accent}59` : t.input).bg(side ? t.selected : t.raised).text_color(side ? t.accent : t.foreground)
           .when(!this.wait, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.toggleSide(cx))).when(Boolean(this.wait), (el) => el.opacity(0.45))))
         .children([dockButton("file-transfer", () => this.about(), this.wait, bare), closeButton("ft-close", (cx) => this.leave(cx, true), bare)].filter(Boolean)))
-      .when(Boolean(side), (el) => el.child(sortRow))
-      .when(!side, (el) => el.child(addressBar(local ?? this)).child(sortRow).child(list(local ?? this)))
+      .when(!side, (el) => el.child(addressBar(local ?? this)).child(list(local ?? this)))
       .when(Boolean(side), (el) => el.child(div().id("ft-both").relative().flex().flex_row().flex_1().min_h(0).gap(GAP)
         .on_window_mouse_move((e, cx) => this.dragging(e, cx, zoom))
         .on_window_mouse_up("left", (_e, cx) => this.released(false, cx))

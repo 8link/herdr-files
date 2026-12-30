@@ -17,7 +17,7 @@ Click a terminal, then **Transfer** in the tab bar. Or right-click the terminal 
 | Copy or move between two computers or folders | **[Second panel](#second-panel-any-two-computers-side-by-side)**, then drag from one side to the other. |
 | Send | Drop files and folders on the window. Or **Send…** (Windows and macOS: **Send files…**, **Send folder…**). |
 | Stop a copy | **Stop**. No half-copied file is left under the real name. |
-| Sort | **Name**, **Date** or **Size**; **Ascending** switches the order. |
+| Sort | Click a column's name: **Name**, **Size** or **Date**. Another click turns the order round, the arrow shows which way. With two lists, each has its own. |
 | Move the window | Drag its background. |
 | Resize the window | Drag its right or bottom edge, or the corner. All floating windows of herdr-files can be resized this way, and each keeps its size. |
 
