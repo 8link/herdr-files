@@ -1,18 +1,15 @@
-Cześć! Jeśli korzystacie z Herdra (aplikacji do pracy z terminalami i agentami AI, także na zdalnych serwerach), to może przyda Wam się mały dodatek, nad którym ostatnio pracuję.
+herdr-files · Podgląd plików z serwera prosto z terminala Herdr
 
-Brakowało mi w Herdrze prostego sposobu na przerzucenie pliku na serwer albo z serwera, bez odpalania osobnego programu SFTP i wpisywania ścieżek w scp. Teraz klikam „Transfer” i otwiera się okno z plikami, od razu w folderze, w którym jest terminal.
+Agent pracujący na serwerze zapisuje zrzut ekranu i podaje ścieżkę. Jak obejrzeć ten obraz na swoim komputerze? W terminalu Herdr zaznaczam ścieżkę, klikam prawym przyciskiem i wybieram Preview. Jeśli chcę zachować plik, wybieram Download this file.
 
-Co potrafi:
+Tak działa herdr-files, dodatek, który rozwijam do aplikacji Herdr. Przycisk Transfer otwiera folder, w którym pracuje terminal. Mogę przypiąć panel obok sesji i przeciągać do niego pliki z komputera. Gdy na serwerze brakuje miejsca, w oknie Disk sprawdzam, które katalogi zajmują go najwięcej.
 
-📁 wysyła i pobiera pliki, można je też przeciągnąć na okno
-👀 otwiera podgląd pliku z serwera w programie na Waszym komputerze
-✏️ zmienia nazwy i usuwa pliki oraz foldery
-📋 dodaje „Kopiuj” i „Wklej” pod prawym klawiszem w terminalu
+W Agents edytuję instrukcje dla agentów i sprawdzam limity obsługiwanych narzędzi. Zaznaczony tekst z terminala mogę zapisać w Drawer jako prompt lub notatkę. Prywatne notatki trzymam u siebie, a te dla agentów zapisuję w projekcie jako pliki Markdown.
 
-Instaluje się jedną komendą, jest darmowy, a kod jest otwarty. Interfejs jest po angielsku.
+To bezpłatny, niezależny dodatek społecznościowy na licencji Apache 2.0. Interfejs jest po angielsku.
 
-Uczciwie: porządnie przetestowany jest na razie tylko na Linuksie. Wersje na Windowsa, WSL i macOS są gotowe, ale czekają na sprawdzenie na prawdziwych komputerach. Jeśli ktoś ma ochotę spróbować, chętnie przyjmę każdą uwagę, także krytyczną 🙂
+Dodatek jest dobrze przetestowany na Linuksie. Natywną wersję dla Windows sprawdziliśmy na maszynie GitHub Actions. WSL i macOS jeszcze nie testowaliśmy.
 
 https://github.com/8link/herdr-files
 
-To niezależny dodatek, niezwiązany z twórcami Herdra.
+Co w pracy z plikami na zdalnym serwerze wciąż zajmuje Wam najwięcej czasu?
