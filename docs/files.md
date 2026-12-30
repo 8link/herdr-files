@@ -14,6 +14,7 @@ Click a terminal, then **Transfer** in the tab bar. Or right-click the terminal 
 | View a file | Double-click it. Its [icon](#file-icons) tells whether that works. |
 | Go to a path | Click the address (or Ctrl+L), type or paste the path, press Enter. A file opens as a preview. |
 | Download | Tick files and folders, then **Download**. Or right-click one. |
+| See both computers | **[Second panel](#second-panel-both-computers-side-by-side)**, then drag from one side to the other. |
 | Send | Drop files and folders on the window. Or **Send…** (Windows and macOS: **Send files…**, **Send folder…**). |
 | Stop a copy | **Stop**. No half-copied file is left under the real name. |
 | Sort | **Name**, **Date** or **Size**; **Ascending** switches the order. |
@@ -22,6 +23,21 @@ Click a terminal, then **Transfer** in the tab bar. Or right-click the terminal 
 
 If something with the same name is already there, you choose: skip it, keep both, or replace it. Folders are merged: files with the same name
 are replaced, others stay. The sorting and window size are remembered.
+
+## Second panel: both computers side by side
+
+![Files of this computer on the left and of the server on the right, with two of them being dragged](two-panels.png)
+
+**Second panel** at the top shows the files of your computer beside those of the server.
+
+- **Drag** files or folders to the other side to copy them into the folder shown there. This works both ways. Tick several to drag them together.
+- It always copies and never moves. If a name is taken, you are asked as usual. Esc cancels a drag.
+- **Send** and **Download** do the same for what is ticked, without asking where to.
+- The right-click menu works on both sides: preview, copy path, rename, new folder and delete.
+- Files dropped from another program are sent when you drop them on the server's side.
+- The second panel and its folder are remembered. Press the button again to hide it.
+- Docked, there is no room for two: the button takes the window out of the panel and shows both.
+- For a terminal on your own computer there is no second panel.
 
 ## Dock on the right, or float
 
@@ -76,7 +92,8 @@ Right-click a space in the sidebar's **Spaces** list for **Transfer files…** (
 - **Download** saves the file on your computer.
 - **Copy path** copies the full path on the server.
 - **Rename** never replaces another file.
-- **Delete** asks first. There is no trash on the server, so it can't be undone.
+- **Delete** asks first, and says where, what, and how many files are in the folders. Nothing goes to the trash, on the server or on your computer,
+  so it can't be undone. Your home folder, the system's folders and folders that hold them are never deleted. Of a link, only the link is.
 - **New folder** makes a folder in the one shown. Right-clicking an empty place in the list offers it too.
 
 Folders have Open, Copy path, Rename, New folder and Delete. With several ticked, Download, Copy paths and Delete work on all of them.

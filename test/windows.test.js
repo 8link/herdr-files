@@ -6,7 +6,7 @@ import { execFile, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import { join } from "node:path";
-import { listFolder, whatIs, suggest, rename, remove, makeFolder, looksLikeText, copyHere, readStart, readText, addressPath, parentOf, nameStart } from "../mods/file-transfer/transfer.js";
+import { listFolder, whatIs, suggest, rename, remove, countIn, makeFolder, looksLikeText, copyHere, readStart, readText, addressPath, parentOf, nameStart } from "../mods/file-transfer/transfer.js";
 
 const skip = spawnSync("pwsh", ["-v"]).status !== 0 && "no pwsh";
 // The temporary folder can have a short name, like RUNNER~1.
@@ -24,6 +24,19 @@ test("Windows paths typed as an address, and their parents", () => {
     assert.equal(parentOf(path, true), parent, path);
   for (const [path, parent] of [["/", null], ["/a", "/"], ["/a/b", "/a"], ["/a\\b", "/"]]) assert.equal(parentOf(path, false), parent, path);
   assert.equal(nameStart("C:\\a/b", true), 5);
+});
+
+test("counts, and never deletes the home folder or Windows", { skip }, async () => {
+  const d = join(root, "count [x] it's");
+  fs.mkdirSync(join(d, "a/b"), { recursive: true });
+  fs.writeFileSync(join(d, "a/b/c.txt"), "x");
+  assert.equal(await countIn(host, null, [d]), 3);
+  assert.equal(await countIn(host, null, [join(d, "gone")]), null);
+  if (process.platform !== "win32") return;
+  // Only what cannot be deleted anyway while it is in use, should this ever fail.
+  for (const p of ["C:\\", process.env.SystemRoot, process.env.ProgramFiles]) await assert.rejects(remove(host, null, [p], false), /Nothing was deleted/, p);
+  // As files, of which a folder is none.
+  for (const p of [os.homedir(), "C:\\Users", os.homedir().toUpperCase()]) await assert.rejects(remove(host, null, [p], false), /Nothing was deleted/, p);
 });
 
 test("lists, finds and suggests", { skip }, async () => {

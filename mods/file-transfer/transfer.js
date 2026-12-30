@@ -19,8 +19,9 @@ export class Cancelled extends Error {
 
 const EXISTS = 3, IS_FOLDER = 4;
 
-/** "user@host:2222" as `hc machine ls` gives it -> what scp needs. */
-export function parseTarget(target) {
+/** "user@host", or with a port "ssh://user@host:2222", as `hc machine ls` gives it -> what scp needs. */
+export function parseTarget(address) {
+  const target = address.replace(/^ssh:\/\/([^/]+)\/?$/, "$1");
   const at = target.lastIndexOf("@");
   const user = at < 0 ? "" : target.slice(0, at + 1);
   let host = target.slice(at + 1), port = null;
@@ -476,18 +477,57 @@ export async function makeFolder(host, on, folder, name) {
   check(r, "Cannot make this folder");
 }
 
-/** Deletes files, or one folder with all that is in it, on a machine. Of a link, only the link. */
+// What is never deleted, nor a folder that holds it: the home folder and the system. Checked for all before the first one goes.
+const KEPT = 5;
+const KEEP_WINDOWS = `$kept = @('UserProfile', 'Windows', 'ProgramFiles', 'ProgramFilesX86', 'CommonApplicationData') | ForEach-Object { [Environment]::GetFolderPath($_) } | Where-Object { $_ }
+foreach ($p in $all) { $f = [IO.Path]::GetFullPath($p).TrimEnd('\\', '/')
+  if ($f -match '^([A-Za-z]:)?$') { exit ${KEPT} }
+  foreach ($k in $kept) { if (($k.TrimEnd('\\', '/') + '\\').StartsWith($f + '\\', [StringComparison]::OrdinalIgnoreCase)) { exit ${KEPT} } } }
+`;
+const KEEP = `h=$(CDPATH= cd -- "$HOME" 2>/dev/null && pwd -P)
+for p; do
+  case $p in /*[!/]*) ;; *) exit ${KEPT} ;; esac
+  # Of a link only the link goes.
+  if [ -L "$p" ] || [ ! -d "$p" ]; then continue; fi
+  r=$(CDPATH= cd -- "$p" 2>/dev/null && pwd -P) || r=$p
+  case $r in /|/bin|/boot|/dev|/etc|/home|/lib|/lib64|/mnt|/opt|/private|/proc|/root|/run|/sbin|/srv|/sys|/usr|/var|/Applications|/Library|/System|/Users|/Volumes) exit ${KEPT} ;; esac
+  # Windows' own, seen from WSL.
+  case $r in /mnt/[a-z]|/mnt/[a-z]/Windows|/mnt/[a-z]/Program\\ Files|/mnt/[a-z]/Program\\ Files\\ \\(x86\\)|/mnt/[a-z]/ProgramData|/mnt/[a-z]/Users) exit ${KEPT} ;;
+    /mnt/[a-z]/Users/*/*) ;; /mnt/[a-z]/Users/*) exit ${KEPT} ;; esac
+  case $h/ in "$r"/*) exit ${KEPT} ;; esac
+  case $HOME/ in "$p"/*) exit ${KEPT} ;; esac
+done
+`;
+
+/** Deletes files, or folders with all that is in them, on a machine. Of a link, only the link. */
 export async function remove(host, on, paths, isFolder) {
+  if (!paths.length) return;
+  let r;
   if (onWindows(host, on)) {
     // Windows deletes nothing read-only, and git's own files are. Links (1024) are not entered.
     const script = isFolder
       ? `function Free($d) { foreach ($e in $d.GetFileSystemInfos()) { if ($e.Attributes -band 1024) { continue }; if ($e.Attributes -band 1) { $e.Attributes = $e.Attributes -bxor 1 }; if ($e -is [IO.DirectoryInfo]) { Free $e } } }
-foreach ($p in @(${paths.map(quote).join(",")})) { $d = New-Object IO.DirectoryInfo $p; if (-not ($d.Attributes -band 1024)) { Free $d }; [IO.Directory]::Delete($p, -not ($d.Attributes -band 1024)) }`
-      : `foreach ($p in @(${paths.map(quote).join(",")})) { $f = New-Object IO.FileInfo $p; if ($f.Exists) { if ($f.Attributes -band 1) { $f.Attributes = $f.Attributes -bxor 1 }; $f.Delete() } }`;
-    return void check(await tryPowershell(host, script, 600000), "Cannot delete");
-  }
-  // Without -r, a file that has become a folder meanwhile stays.
-  check(await sh(host, on, `${isFolder ? "rm -rf" : "rm -f"} -- "$@"`, paths, 600000), "Cannot delete");
+foreach ($p in $all) { $d = New-Object IO.DirectoryInfo $p; if (-not ($d.Attributes -band 1024)) { Free $d }; [IO.Directory]::Delete($p, -not ($d.Attributes -band 1024)) }`
+      : "foreach ($p in $all) { $f = New-Object IO.FileInfo $p; if ($f.Exists) { if ($f.Attributes -band 1) { $f.Attributes = $f.Attributes -bxor 1 }; $f.Delete() } }";
+    r = await tryPowershell(host, `$all = @(${paths.map(quote).join(",")})\n${KEEP_WINDOWS}${script}`, 600000);
+  // Without -r, a file that has become a folder meanwhile stays. Another disk or server mounted there is not emptied.
+  } else r = await sh(host, on, `${KEEP}${isFolder ? "o=; case $(rm --help 2>&1) in *preserve-root*=all*) o='--one-file-system --preserve-root=all' ;; *one-file-system*) o=--one-file-system ;; esac\nrm -rf $o" : "rm -f"} -- "$@"`, paths, 600000);
+  if (r.code === KEPT) throw new Error("Nothing was deleted: this is your home folder or part of the system, or a folder that holds them");
+  check(r, "Cannot delete");
+}
+
+/** How many files and folders are in these folders, all the way down, or null if that takes too long to find out. Links are not entered. */
+export async function countIn(host, on, folders) {
+  const most = 100000;
+  const r = await (onWindows(host, on)
+    ? tryPowershell(host, `$n = 0; $left = New-Object Collections.Generic.Stack[string]; foreach ($p in @(${folders.map(quote).join(",")})) { if (-not ([IO.File]::GetAttributes($p) -band 1024)) { $left.Push($p) } }
+while ($left.Count) { foreach ($e in (New-Object IO.DirectoryInfo $left.Pop()).GetFileSystemInfos()) { if (++$n -gt ${most}) { exit 1 }; if ($e -is [IO.DirectoryInfo] -and -not ($e.Attributes -band 1024)) { $left.Push($e.FullName) } } }
+$n`, 15000)
+    // A name may have newlines in it, so a dot for each. The folders themselves don't count.
+    : sh(host, on, `n=$(for p; do find "$p" -exec sh -c 'for x; do printf .; done' x {} + || printf '!'; done 2>/dev/null | head -c ${most + 1}) || exit 1
+case $n in *!*) exit 1 ;; esac
+[ \${#n} -le ${most} ] && echo $((\${#n} - $#))`, folders, 15000)).catch(() => null);
+  return r?.code === 0 && /^\d+\s*$/.test(r.stdout) ? Number(r.stdout) : null;
 }
 
 // What a double-click only shows, whatever is in the file. A list of the dangerous types

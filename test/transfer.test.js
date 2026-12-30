@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
 import { join } from "node:path";
-import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, freePaths, guestPaths, onWindowsDisk, rename, remove, makeFolder, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, openPreviews, dropPreview, addressPath, projectFolder, whatIs, suggest, sortEntries, sizeText, dateText, transfer, cancel, abandon } from "../mods/file-transfer/transfer.js";
+import { parseTarget, baseName, joinPath, badLocalName, lastWords, listFolder, whatExists, findMachine, allowReplacing, freePaths, guestPaths, onWindowsDisk, rename, remove, countIn, makeFolder, opensAsIs, looksLikeText, previewName, previewFolder, openPreview, openPreviews, dropPreview, addressPath, projectFolder, whatIs, suggest, sortEntries, sizeText, dateText, transfer, cancel, abandon } from "../mods/file-transfer/transfer.js";
 
 const ON = "box";
 let root, sshd, port, machine, host, slow = false, started = [];
@@ -64,6 +64,7 @@ const NAMES = ["plain.txt", "with space.txt", "zażółć 🐑.txt", "a'b\"c.txt
 test("addresses", () => {
   assert.deepEqual(parseTarget("vps"), { host: "vps", port: null });
   assert.deepEqual(parseTarget("root@1.2.3.4:2222"), { host: "root@1.2.3.4", port: "2222" });
+  assert.deepEqual(parseTarget("ssh://demo@localhost:2222"), { host: "demo@localhost", port: "2222" });
   assert.deepEqual(parseTarget("me@fe80::1"), { host: "me@[fe80::1]", port: null });
   assert.deepEqual(parseTarget("me@[fe80::1]:22"), { host: "me@[fe80::1]", port: "22" });
   assert.throws(() => parseTarget("host:abc"));
@@ -294,6 +295,35 @@ test("deletes only what it is given; of links only the link", async () => {
   assert.ok(fs.existsSync(join(d, "full/deep/x")), "a folder is not deleted as a file");
   await remove(host, ON, [join(d, "full")], true);
   assert.deepEqual(fs.readdirSync(d), ["star.txt"]);
+});
+
+test("counts what a folder holds, to ask before it is deleted", async () => {
+  const d = folder("count [x] it's");
+  assert.equal(await countIn(host, null, [d]), 0);
+  fs.mkdirSync(join(d, "a/b"), { recursive: true });
+  fs.writeFileSync(join(d, "a/b/two\nlines"), "x");
+  fs.symlinkSync("/usr", join(d, "link"));
+  for (const on of [null, ON]) {
+    assert.equal(await countIn(host, on, [d]), 4);
+    assert.equal(await countIn(host, on, [join(d, "a"), join(d, "link")]), 2);
+  }
+  assert.equal(await countIn(host, null, [join(d, "gone")]), null);
+});
+
+test("never deletes the home folder, the system, or what holds them", async () => {
+  // With a home folder of its own and an rm that only says it was called, so a mistake here harms nothing.
+  const d = folder("keep"), bin = join(d, "bin"), home = join(d, "people/me"), log = join(d, "log");
+  fs.mkdirSync(join(home, "stuff"), { recursive: true });
+  fs.mkdirSync(bin);
+  fs.symlinkSync("people", join(d, "link"));
+  fs.writeFileSync(join(bin, "rm"), `#!/bin/sh\n[ "$1" = --help ] || printf '%s\\n' "$@" >> '${log}'\n`, { mode: 0o755 });
+  const safe = { ...host, exec: (cmd, args) => run("env", [`HOME=${home}`, `PATH=${bin}:${process.env.PATH}`, cmd, ...args]) };
+  for (const p of [home, join(d, "people"), d, "/", "/usr", "/etc", "/home", "", "."]) {
+    await assert.rejects(remove(safe, null, [join(home, "stuff"), p], true), /Nothing was deleted/, p);
+    assert.ok(!fs.existsSync(log), p);
+  }
+  await remove(safe, null, [join(home, "stuff"), join(d, "link")], true);
+  assert.match(fs.readFileSync(log, "utf8"), /people\/me\/stuff\n.*link\n$/);
 });
 
 test("previews never run programs", () => {

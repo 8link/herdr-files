@@ -84,8 +84,11 @@ function openWindow(mod, about = {}) {
 // A place of its own for each window, where it still fits. As it first opens, or as the user made it.
 const SIZES = { "file-transfer": ["file-transfer.size", 760, 640], "herdr-files-disk": ["herdr-files.size.disk", 600, 680], "herdr-files-agents": ["herdr-files.size.agents", 900, 640],
   "herdr-files-drawer": ["herdr-files.size.drawer", 840, 600], "herdr-files-update": ["herdr-files.size.updates", 540, 420] };
+/** Whether Transfer shows this computer's files too: { open, folder }. */
+export const SIDE = "file-transfer.side";
+const TWO = ["file-transfer.size-two", 1120, 680];
 function beside(mod) {
-  const at = WINDOWS.indexOf(mod), [key, width, height] = SIZES[mod], size = shared(key), zoom = zoomed(), view = globalThis.window.viewport_size();
+  const at = WINDOWS.indexOf(mod), [key, width, height] = mod === "file-transfer" && shared(SIDE)?.open ? TWO : SIZES[mod], size = shared(key), zoom = zoomed(), view = globalThis.window.viewport_size();
   const fit = (want, room, side) => Math.round(Math.max(12, Math.min(want, room - 12 - side * zoom)));
   return { x: fit(60 + 40 * at, view.width, size?.width || width), y: fit(50 + 34 * at, view.height, size?.height || height) };
 }
@@ -98,7 +101,7 @@ export function openTool(mod, about = null) {
 }
 
 /** Moves this window into the panel or out of it, and remembers that. */
-function move(mod, about) {
+export function move(mod, about) {
   const docked = inPanel(), { overlay } = props() ?? {};
   setPlace(mod, !docked);
   if (docked) openWindow(mod, about);
@@ -303,7 +306,8 @@ export function resizable(el, view, spec) {
 /** The size of the panel until it was measured. */
 export const ROOM = { width: 367, height: 600 };
 
-const headButton = (id, icon, label, tip, bare) => h_flex().id(id).h(30).px(bare ? 8 : 11).gap(6).flex_none().items_center().rounded(8).border_1().text_size(12.5)
+/** A button for a window's top row. */
+export const headButton = (id, icon, label, tip, bare) => h_flex().id(id).h(30).px(bare ? 8 : 11).gap(6).flex_none().items_center().rounded(8).border_1().text_size(12.5)
   .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
   .accessibility_label(label).tooltip(tip)
   .child(svg(`mods/herdr-files-dock/${icon}.svg`).size(14).flex_none()).when(!bare, (el) => el.child(label));

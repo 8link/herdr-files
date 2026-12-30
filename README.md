@@ -60,6 +60,7 @@ After that, **Transfer**, free disk space, **Agents**, **Drawer** and **Updates*
 The window opens in the folder of your terminal.
 
 - **Send and download** files and whole folders, with a progress bar. Drop files on the window to send them.
+- **Two panels:** press **Second panel** to see your computer beside the server, and drag files and folders across. It copies, never moves.
 - **Nothing is overwritten unasked.** If a name is taken, choose to skip, keep both or replace.
 - **Manage files:** rename, delete, make folders, copy paths, sort by name, date or size.
 - **Get around fast:** type a path with completion, or use the back and forward buttons of your mouse.
@@ -135,7 +136,7 @@ For remote transfers, add a **Linux or macOS** machine to Herdr over SSH. You ne
 | Herdr app | Installer | Tested |
 | --- | --- | --- |
 | Linux | `install.sh` | Both transfer directions and both installers with Herdr 0.1.21, including PowerShell 7 |
-| Windows | `install.ps1` | Installer, updates and windows on a GitHub Actions machine |
+| Windows | `install.ps1` | Installer, updates, windows and copying in both directions on a GitHub Actions machine |
 | Windows with WSL terminals | `install.ps1` on Windows | Not tried yet |
 | Linux inside WSL (WSLg) | `install.sh` inside WSL | Not tried yet |
 | macOS | `install.sh` | Not tried yet |
