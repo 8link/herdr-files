@@ -493,10 +493,12 @@ foreach ($p in $all) { $f = [IO.Path]::GetFullPath($p).TrimEnd('\\', '/')
 const KEEP = `h=$(CDPATH= cd -- "$HOME" 2>/dev/null && pwd -P)
 for p; do
   case $p in /*[!/]*) ;; *) exit ${KEPT} ;; esac
+  # By name too: some are links, as /bin on Linux and /etc on macOS.
+  case $p in /|/bin|/boot|/dev|/etc|/home|/lib|/lib64|/mnt|/opt|/private|/proc|/root|/run|/sbin|/srv|/sys|/usr|/var|/Applications|/Library|/System|/Users|/Volumes|/lib32|/tmp) exit ${KEPT} ;; esac
   # Of a link only the link goes.
   if [ -L "$p" ] || [ ! -d "$p" ]; then continue; fi
   r=$(CDPATH= cd -- "$p" 2>/dev/null && pwd -P) || r=$p
-  case $r in /|/bin|/boot|/dev|/etc|/home|/lib|/lib64|/mnt|/opt|/private|/proc|/root|/run|/sbin|/srv|/sys|/usr|/var|/Applications|/Library|/System|/Users|/Volumes) exit ${KEPT} ;; esac
+  case $r in /|/bin|/boot|/dev|/etc|/home|/lib|/lib64|/mnt|/opt|/private|/proc|/root|/run|/sbin|/srv|/sys|/usr|/var|/Applications|/Library|/System|/Users|/Volumes|/private/etc|/private/tmp|/private/var|/tmp) exit ${KEPT} ;; esac
   # Windows' own, seen from WSL.
   case $r in /mnt/[a-z]|/mnt/[a-z]/Windows|/mnt/[a-z]/Program\\ Files|/mnt/[a-z]/Program\\ Files\\ \\(x86\\)|/mnt/[a-z]/ProgramData|/mnt/[a-z]/Users) exit ${KEPT} ;;
     /mnt/[a-z]/Users/*/*) ;; /mnt/[a-z]/Users/*) exit ${KEPT} ;; esac

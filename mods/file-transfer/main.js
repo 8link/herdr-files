@@ -90,7 +90,7 @@ export default class FileTransfer extends View {
   get wait() { return this.job ? "Wait until copying is done" : this.busy || this.question || this.local ? "Finish this first" : null; }
 
   // What the other copy needs to show the same.
-  about() { return { terminal: this.terminal, machine: this.on ?? "", folder: this.folder?.path, selected: [...this.selected] }; }
+  about() { return { terminal: this.terminal, machine: this.terminal ? this.on ?? "" : undefined, folder: this.folder?.path, selected: [...this.selected] }; }
 
   // Starts, or starts over with something else to show: see the props above.
   begin(cx, about) {
@@ -101,7 +101,7 @@ export default class FileTransfer extends View {
     this.terminal = terminal;
     const slash = terminal?.indexOf("/") ?? -1;
     const home = slash > 0 ? terminal.slice(0, slash) : null;
-    this.on = about.machine === undefined ? home : about.machine || null;
+    this.on = (about.machine ?? null) === null ? home : about.machine || null;
     // What Home opens, and where: for the machine of the terminal its workspace.
     this.rootOn = home;
     if (about.view) return this.show(about.view, cx);
@@ -112,7 +112,7 @@ export default class FileTransfer extends View {
     const space = spaces().find((s) => s.tabs.some((x) => x.id === tab));
     const machineOf = (address) => (address?.includes("/") ? address.slice(0, address.indexOf("/")) : null);
     const first = space?.tabs.flatMap((x) => panes().filter((p) => p.tab === x.id)).find((p) => p.cwd && p.terminal && machineOf(p.terminal) === home);
-    this.root = first?.cwd ?? ((space?.machine ?? null) === home ? space.folder : "").replace(/^~(?=[\\/]|$)[\\/]*/, "");
+    this.root = first?.cwd ?? (space && (space.machine ?? null) === home ? space.folder : "").replace(/^~(?=[\\/]|$)[\\/]*/, "");
     if (first) cx.spawn(async (cx) => {
       this.root = await projectFolder(this.host(cx), home, first.cwd);
       cx.notify();

@@ -141,7 +141,7 @@ For remote transfers, add a **Linux or macOS** machine to Herdr over SSH. You ne
 | Windows | `install.ps1` | In daily use. Also checked on a GitHub Actions machine: installer, updates, windows, copying and moving to and from a server and between disks |
 | Windows with WSL terminals | `install.ps1` on Windows | Used by the author |
 | Linux inside WSL (WSLg) | `install.sh` inside WSL | Not tried yet |
-| macOS | `install.sh` | Not tried yet |
+| macOS | `install.sh` | Checked on a GitHub Actions machine with Apple Silicon: installer, uninstalling, windows, sending over SSH, and the test suite with copying and moving both ways |
 
 If the Windows app runs terminals in WSL, set up SSH and `scp` inside that distribution.
 

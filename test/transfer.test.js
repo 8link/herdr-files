@@ -234,6 +234,10 @@ for (const perl of [false, true]) test(`renames files, folders and links, never 
   assert.deepEqual(fs.readdirSync(d).sort(), ["dir2", "it's ż", "keep", "link2"]);
 });
 
+// All in a folder, without going into links, which newer versions of Node do.
+// The tar of macOS writes "ż" as two characters, which is the same name there.
+const within = (d) => execFileSync("find", [d, "-print0"], { encoding: "utf8" }).normalize("NFC").split("\0").map((p) => p.slice(d.length)).sort();
+
 for (const direction of ["send", "download"]) test(`${direction}: whole folders, new, merged and beside`, async () => {
   const a = folder(`tree-${direction}`), b = folder(`tree-to-${direction}`), src = join(a, "it's -ż [1]");
   const temporary = () => fs.readdirSync("/var/tmp").filter((n) => n.startsWith("herdr-files.")), before = temporary();
@@ -248,7 +252,7 @@ for (const direction of ["send", "download"]) test(`${direction}: whole folders,
   const to = join(b, "copy it's");
   assert.deepEqual(await go(to, false), [{ ok: true }]);
   assert.deepEqual([...new Set(states)], ["packing", "copying", "unpacking", "done"]);
-  assert.deepEqual(fs.readdirSync(to, { recursive: true }).sort(), fs.readdirSync(src, { recursive: true }).sort());
+  assert.deepEqual(within(to), within(src));
   assert.equal(fs.readFileSync(join(to, "deep/ż"), "utf8"), "deep/ż");
   assert.equal(fs.readlinkSync(join(to, "deep/link")), "../run");
   assert.equal(fs.statSync(join(to, "run")).mode & 0o7777, 0o755, "runs, but is not setuid");
@@ -272,7 +276,7 @@ test("finds free names beside taken ones", async () => {
   for (const n of ["a.txt", "a (2).txt", "b.tar.gz", ".env"]) fs.writeFileSync(join(d, n), "");
   fs.mkdirSync(join(d, "v1.2"));
   const files = [["a.txt"], ["b.tar.gz"], [".env"], ["v1.2", true], ["A.txt"]].map(([n, folder]) => ({ to: join(d, n), folder }));
-  assert.deepEqual((await freePaths(host, ON, files)).map((p) => p.slice(d.length + 1)), ["a (3).txt", "b (2).tar.gz", ".env (2)", "v1.2 (2)", "A (2).txt"]);
+  assert.deepEqual((await freePaths(host, ON, files)).map((p) => p.slice(d.length + 1)), ["a (3).txt", "b (2).tar.gz", ".env (2)", "v1.2 (2)", fs.existsSync(join(d, "B.TAR.GZ")) ? "A (4).txt" : "A (2).txt"]);
 });
 
 test("makes folders, never over something else", async () => {
@@ -321,7 +325,7 @@ test("never deletes the home folder, the system, or what holds them", async () =
   fs.symlinkSync("people", join(d, "link"));
   fs.writeFileSync(join(bin, "rm"), `#!/bin/sh\n[ "$1" = --help ] || printf '%s\\n' "$@" >> '${log}'\n`, { mode: 0o755 });
   const safe = { ...host, exec: (cmd, args) => run("env", [`HOME=${home}`, `PATH=${bin}:${process.env.PATH}`, cmd, ...args]) };
-  for (const p of [home, join(d, "people"), d, "/", "/usr", "/etc", "/home", "", "."]) {
+  for (const p of [home, join(d, "people"), d, "/", "/usr", "/etc", "/bin", "/tmp", "/home", "", "."]) {
     await assert.rejects(remove(safe, null, [join(home, "stuff"), p], true), /Nothing was deleted/, p);
     assert.ok(!fs.existsSync(log), p);
   }
