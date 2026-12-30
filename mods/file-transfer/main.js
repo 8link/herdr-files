@@ -13,7 +13,7 @@ import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, 
 import { language, look, fileType } from "./view.js";
 import { newPast, moved, target, stepped } from "./past.js";
 import { renderViewer } from "./viewer.js";
-import { inPanel, stayInPanel, goesToPanel, openWindow, hidePanel, measured, sizeOf, resizable, ROOM, NARROW, BARE, dockButton, closeButton, refreshButton, titleBar, patience } from "./dock.js";
+import { inPanel, stayInPanel, passedOn, keepWindow, gone, hidePanel, measured, sizeOf, resizable, ROOM, NARROW, BARE, dockButton, closeButton, refreshButton, titleBar, patience } from "./dock.js";
 import { newImageFolder, dropImageFolder, sweepImages } from "./images.js";
 
 const message = (e) => String(e?.message ?? e);
@@ -46,7 +46,8 @@ export default class FileTransfer extends View {
     cx.bind_keys([{ keystroke: "tab", action: "file_transfer_complete", context: "FileTransferAddress" }]);
     cx.spawn(async () => { await sweepImages(); });
     if (this.docked) return stayInPanel("file-transfer", this, cx);
-    if (this.moved = goesToPanel("file-transfer", cx)) return;
+    if (this.moved = passedOn("file-transfer", cx)) return;
+    keepWindow("file-transfer", this, cx);
     this.handle.focus();
     this.begin(cx, props() ?? {});
   }
@@ -710,11 +711,14 @@ export default class FileTransfer extends View {
   // Closed some other way (app quit, layout switch): stop scp. A temporary
   // .herdr-part-… folder may stay behind; nothing is left under a real name.
   async close(cx) {
+    gone(this);
     const view = this.viewing;
     this.viewing = null;
     if (this.job) await abandon(this.host(cx), this.job);
     await this.forget(view);
   }
+
+  quit(cx) { this.leave(cx, true); }
 
   // `close`: with the button and not Esc, which leaves the panel where it is.
   leave(cx, close = false) {

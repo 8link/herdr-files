@@ -126,7 +126,7 @@ A dot on **Updates** means that Herdr, herdr-core or herdr-files has a newer ver
 
 <img src="docs/docked.png" alt="Transfer docked in Herdr’s right panel, beside the terminal" width="840">
 
-Transfer, Disk, Agents and Drawer open as floating windows. **Dock** puts one into Herdr’s right panel, beside your terminal, and each remembers where you want it. Drag the right or bottom edge or the corner of a floating window to resize it. It keeps that size. Right-click a [space in the sidebar](docs/files.md#right-click-menu-of-a-space) to open them for another project.
+Transfer, Disk, Agents and Drawer open as floating windows. Float as many as you like at once, or press **Dock** to put one into Herdr’s right panel, beside your terminal. Docked tools take turns there. Each opens where you left it. Drag the right or bottom edge or the corner of a floating window to resize it. It keeps that size. Right-click a [space in the sidebar](docs/files.md#right-click-menu-of-a-space) to open them for another project.
 
 ## Compatibility
 

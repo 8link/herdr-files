@@ -10,7 +10,7 @@ import { KINDS, fileOf, newId, isBlank, titleOf, aboutOf, load, update, put, edi
 import { pack, unpack, merge, told as sums, typedPath, joined, store } from "./backup.js";
 import { look, write, rename, remove, fileName, freeName, toFile, pathOf } from "./project.js";
 import { targets, targetOf, insert, projectPlace, projectHost } from "./targets.js";
-import { inPanel, stayInPanel, goesToPanel, hidePanel, panelShows, measured, sizeOf, resizable, ROOM, BARE, dockButton, closeButton, titleBar, patience } from "./dock.js";
+import { inPanel, stayInPanel, passedOn, keepWindow, gone, hidePanel, panelShows, measured, sizeOf, resizable, ROOM, BARE, dockButton, closeButton, titleBar, patience } from "./dock.js";
 
 const MOD = "herdr-files-drawer", SIDE = 268, CHANGED = "herdr-files.drawer-changed", ALL = "*";
 const SIZE = { key: "herdr-files.size.drawer", start: { width: 840, height: 600 }, least: { width: 420, height: 400 } };
@@ -19,6 +19,8 @@ const ASK_SIZE = { key: "herdr-files.size.drawer-save", start: { width: 460, hei
 const DISK = { read: (path) => readTextFile(path), write: writeTextFile };
 // The note last open in each space, and what was last filled in for each field.
 const LAST = new Map(), VALUES = {};
+// What the Drawer showed last, and in which space: it opens there again.
+const VIEW = "herdr-files.drawer.view";
 const message = (e) => String(e?.message ?? e);
 const shownSpace = () => spaces().find((s) => s.active)?.id ?? null;
 // The file of a note that was not given a name yet. It gets its first line for one when it is left: before, that is not finished.
@@ -61,7 +63,8 @@ export default class Drawer extends View {
     if (props()?.save) this.ask(cx, props().save);
     else if (this.docked) stayInPanel(MOD, this, cx);
     else {
-      if (this.moved = goesToPanel(MOD, cx)) return;
+      if (this.moved = passedOn(MOD, cx)) return;
+      keepWindow(MOD, this, cx);
       this.handle.focus();
       this.begin(cx, props() ?? {});
     }
@@ -83,13 +86,20 @@ export default class Drawer extends View {
   }
 
   begin(cx, about) {
+    if ((about.back || !this.docked) && !about.kind && !about.space && !("id" in about)) {
+      const was = shared(VIEW), here = shownSpace();
+      for (const [space, id] of was?.last ?? []) if (!LAST.has(space)) LAST.set(space, id);
+      // Notes are those of the space one is in. A prompt is of all of them.
+      if (was) about = was.here === here ? was : was.kind === "prompts" ? { ...was, space: here } : { place: was.place };
+    }
     const space = about.space ?? shownSpace(), other = space !== this.space;
     this.kind = about.kind ?? (about.space ? "notes" : this.kind);
     this.space = space;
     if (about.target) this.target = about.target;
     if (about.place) this.place = about.place;
     this.error = null;
-    this.view = null;
+    this.view = about.view ?? null;
+    if (about.query !== undefined && about.query !== this.query) { this.search.set_value(about.query); this.query = about.query; }
     // The one from the other window takes the place of what is open here, which is saved: see `free`. Else a prompt stays, as it is not of a space.
     if (this.file && ("id" in about || (this.kind === "notes" && other))) this.shut();
     const id = "id" in about ? about.id : this.kind === "notes" ? LAST.get(space) : null;
@@ -103,8 +113,9 @@ export default class Drawer extends View {
     // Before anything is read: only this window has it now.
     // Once: a window keeps what it was opened with, also when Herdr loads this file again.
     if (about.draft && shared(DRAFT) === about.draft.at) { setShared(DRAFT, null); this.open(cx, about.draft.item, about.draft.base, about.draft.typed); }
-    this.reload(cx).then(reopen);
-    if (id?.startsWith("p:")) visit.then(reopen);
+    const coming = this.coming = id ?? null, here = () => { if (this.coming === coming) this.coming = null; };
+    this.reload(cx).then(() => { reopen(); if (!id?.startsWith("p:")) here(); });
+    if (id?.startsWith("p:")) visit.then(() => { reopen(); here(); });
     cx.notify();
   }
 
@@ -237,6 +248,7 @@ export default class Drawer extends View {
     for (let told = null, at = 0; ;) {
       await cx.sleep(250);
       const { file } = this;
+      if (!this.asked && !this.over && !file?.leaving && !file?.isNew && (!this.docked || panelShows() === MOD)) this.keepView();
       // What was done is not news for long.
       if (this.note !== told) { told = this.note; at = Date.now(); }
       else if (told && Date.now() - at > 8000) { this.note = null; cx.notify(); }
@@ -250,7 +262,7 @@ export default class Drawer extends View {
   }
 
   // Herdr calls this when the window goes away.
-  async close(cx) { if (this.file?.dirty) await this.save(cx); }
+  async close(cx) { gone(this); if (this.file?.dirty) await this.save(cx); }
 
   mine() {
     const { file } = this;
@@ -358,6 +370,19 @@ export default class Drawer extends View {
       await next?.(cx);
       cx.notify();
     });
+  }
+
+  // Remembers what is shown, for the next time. `id`: of the item, where it is being closed.
+  keepView(id = this.file?.id ?? this.coming ?? null) {
+    const now = { here: shownSpace(), kind: this.kind, space: this.space, place: this.place, id, query: this.query, view: this.view === "deleted" ? this.view : null, last: [...LAST].slice(-50) };
+    if (JSON.stringify(now) !== JSON.stringify(shared(VIEW))) setShared(VIEW, now);
+  }
+
+  quit(cx) {
+    // Leaving closes the item first, and may give its file another name.
+    const { file } = this;
+    this.keepView();
+    this.leave(cx, () => { this.keepView(file ? this.left : null); this.over = true; closeOverlay(props().overlay); });
   }
 
   back(cx) { LAST.delete(this.space); this.leave(cx); }
@@ -835,7 +860,7 @@ export default class Drawer extends View {
     const told = () => div().flex_none().text_size(12).text_color(this.error ? t.ansi1 : this.busy ? t.dim : t.ansi2).child(says ?? " ");
     // What went to another space is one click away.
     const after = !this.error && !this.busy && this.done && this.done.text === this.note ? [link("done-show", "Show it", "Open it where it is now", (cx) => this.show(cx, this.done.go))] : [];
-    const shutWindow = (cx) => (docked ? this.leaveHidden(cx) : this.leave(cx, () => closeOverlay(props().overlay)));
+    const shutWindow = (cx) => (docked ? this.leaveHidden(cx) : this.quit(cx));
     const frame = (el) => (docked ? measured(el, this) : resizable(el, this, SIZE));
     return frame(v_flex().id("herdr-files-drawer-window")).track_focus(this.handle).p(pad).gap(10).text_size(13).text_color(t.foreground)
       .on_key_down((e, cx) => {

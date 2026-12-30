@@ -6,7 +6,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { hc, run, props, closeOverlay, theme, window, settings, appHome, readTextFile, shared, setShared, checking, updates } from "herdr";
-import { closeButton, sizeOf, resizable } from "./dock.js";
+import { passedOn, keepWindow, gone, closeButton, sizeOf, resizable } from "./dock.js";
 import { updateCommand, outcome } from "./update.js";
 import { FOUND, HOME, STALE, UPDATING, look, isDue, holdUp, updating, installed, sourceOf, isStale } from "./versions.js";
 
@@ -26,6 +26,8 @@ export default class Update extends View {
     this.looking = false;
     this.error = null;
     if (checking()) return;
+    if (this.moved = passedOn("herdr-files-update", cx)) return;
+    keepWindow("herdr-files-update", this, cx);
     this.handle.focus();
     cx.spawn(async (cx) => {
       await this.know();
@@ -129,8 +131,18 @@ export default class Update extends View {
 
   // Closing leaves a running installer alone: half an update would be worse.
   leave() { closeOverlay(props().overlay); }
+  quit() { this.leave(); }
+
+  // For keepWindow: opened anew, it would no longer tell how the update went.
+  get free() { return !this.wait; }
+  get wait() { return this.state === "none" || this.state === "updated" || this.state === "failed" ? "Close it first" : null; }
+  about() { return {}; }
+
+  // Herdr calls this when the window goes away.
+  async close() { gone(this); }
 
   render(_cx) {
+    if (this.moved) return div();
     const t = theme(), { state } = this, { width, height } = sizeOf(this, SIZE), fixed = height !== null;
     // What is between the title and the buttons, and gets the room that is left.
     const middle = (id) => v_flex().id(id).gap(12).when(fixed, (el) => el.flex_1().min_h(0).overflow_y_scrollbar());

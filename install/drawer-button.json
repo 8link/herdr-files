@@ -4,6 +4,10 @@
     "new": "import { watchAgents, agentsButton, AGENTS_WIDTH } from \"./agents-button.js\";\nimport { drawerButton, DRAWER_WIDTH } from \"./drawer-button.js\";\n"
   },
   {
+    "old": "    this.newer = watchUpdates(cx);\n",
+    "new": "    this.newer = watchUpdates(cx);\n    watchWindows(cx);\n"
+  },
+  {
     "old": "const panelWidths = UPDATES_WIDTH + ",
     "new": "const panelWidths = DRAWER_WIDTH + UPDATES_WIDTH + "
   },

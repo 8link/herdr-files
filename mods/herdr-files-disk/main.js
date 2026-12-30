@@ -9,7 +9,7 @@ import { props, closeOverlay, theme, checking, spaces } from "herdr";
 import { diskOf, disksOf, measure, inside, projectFolder, sizeText, isLow } from "./disk.js";
 import { diskHost } from "./disk-button.js";
 import { workspace } from "./workspace.js";
-import { inPanel, stayInPanel, goesToPanel, openTool, hidePanel, measured, sizeOf, resizable, ROOM, NARROW, BARE, dockButton, closeButton, titleBar, patience } from "./dock.js";
+import { inPanel, stayInPanel, passedOn, keepWindow, gone, openTool, hidePanel, measured, sizeOf, resizable, ROOM, NARROW, BARE, dockButton, closeButton, titleBar, patience } from "./dock.js";
 
 const SIZE = { key: "herdr-files.size.disk", start: { width: 600, height: 680 }, least: { width: 380, height: 420 } };
 const message = (e) => String(e?.message ?? e);
@@ -26,7 +26,8 @@ export default class DiskSpace extends View {
     if (checking()) return;
     this.calm = patience(cx);
     if (this.docked) return stayInPanel("herdr-files-disk", this, cx);
-    if (this.moved = goesToPanel("herdr-files-disk", cx)) return;
+    if (this.moved = passedOn("herdr-files-disk", cx)) return;
+    keepWindow("herdr-files-disk", this, cx);
     this.handle.focus();
     this.begin(cx, props() ?? {});
   }
@@ -42,6 +43,12 @@ export default class DiskSpace extends View {
   }
 
   get free() { return this.busy === null; }
+  get wait() { return this.free ? null : "Wait until it is calculated"; }
+
+  quit() { closeOverlay(props().overlay); }
+
+  // Herdr calls this when the window goes away.
+  async close() { gone(this); }
 
   about() { return { space: this.space, chosen: this.chosen ?? undefined, inner: this.inner }; }
 
@@ -109,8 +116,8 @@ export default class DiskSpace extends View {
   render(_cx) {
     if (this.moved) return div();
     const t = theme(), { docked, place, chosen, inner } = this, { width, height } = docked ? this.room : sizeOf(this, SIZE);
-    const narrow = width < NARROW, bare = docked && width < BARE, pad = docked ? 12 : 16, wait = this.busy !== null ? "Wait until it is calculated" : null;
-    const length = narrow ? 60 : 120, close = () => (docked ? hidePanel() : closeOverlay(props().overlay));
+    const narrow = width < NARROW, bare = docked && width < BARE, pad = docked ? 12 : 16, { wait } = this;
+    const length = narrow ? 60 : 120, close = () => (docked ? hidePanel() : this.quit());
     const windows = !place?.on && diskHost((x) => x).windows;
     const hold = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
     const button = (id, label, enabled, primary, onClick) =>

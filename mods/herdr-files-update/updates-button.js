@@ -3,8 +3,9 @@
 
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { openOverlay, checking, theme, shared, setShared, updates, readTextFile, appHome } from "herdr";
+import { checking, theme, shared, setShared, updates, readTextFile, appHome } from "herdr";
 import { FOUND, STALE, look, isDue, waiting, installed, sourceOf, isStale } from "./versions.js";
+import { toolButton } from "./dock.js";
 
 /** The room the button takes with its label. */
 export const UPDATES_WIDTH = 96;
@@ -31,12 +32,10 @@ export function watchUpdates(cx) {
 
 export function updatesButton({ version }, label) {
   const t = theme(), new_ = waiting(updates(), shared(FOUND), version, Boolean(shared(STALE)));
-  return h_flex().id("herdr-files-updates").h(28).px(9).gap(6).flex_none().items_center().rounded(7)
+  return toolButton()(h_flex().id("herdr-files-updates").h(28).px(9).gap(6).flex_none().items_center().rounded(7)
     .accessibility_label("Updates")
     .tooltip(new_.length ? `New: ${new_.join(", ")}` : "Versions and updates of Herdr, herdr-core and herdr-files")
-    .text_size(12.5).text_color(t.muted).hover((s) => s.bg(t.hover))
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .on_click(() => openOverlay({ mod: "herdr-files-update", kind: "window", key: "herdr-files-update" }))
+    .text_size(12.5).text_color(t.muted).hover((s) => s.bg(t.hover)), "herdr-files-update")
     .child(svg("mods/herdr-files-update/updates.svg").size(14))
     .when(label, (el) => el.child("Updates"))
     .when(new_.length > 0, (el) => el.child(div().size(7).flex_none().rounded(4).bg(t.accent)));

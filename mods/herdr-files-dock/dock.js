@@ -5,16 +5,18 @@
 
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { run, props, layout, spaces, panes, focused, shared, setShared, openOverlay, closeOverlay, settings, theme } from "herdr";
+import { run, props, layout, spaces, panes, focused, shared, setShared, openOverlay, closeOverlay, notify, checking, settings, theme } from "herdr";
 
 /** The windows that can be docked. In the panel each has its own name as its id. */
 export const TOOLS = ["file-transfer", "herdr-files-disk", "herdr-files-agents", "herdr-files-drawer"];
+// All that have one window, in the order in which they open beside each other.
+const WINDOWS = [...TOOLS, "herdr-files-update"];
+const NAMES = { "file-transfer": "Transfer", "herdr-files-disk": "Disk space", "herdr-files-agents": "AI agents", "herdr-files-drawer": "Drawer" };
 /** Below this width a window has little room beside its list. */
 export const NARROW = 480;
 /** Below this one the buttons of its top row have no text. */
 export const BARE = 340;
 const PANEL = "panel", STACK = "panel-body", DOCKED = "herdr-files.docked";
-const askKey = (mod) => `herdr-files.ask.${mod}`;
 
 function node(id, at = layout()) {
   if (at?.id === id) return at;
@@ -50,40 +52,142 @@ export function patience(cx) {
   };
 }
 
+// Each tool has one window: in the panel or floating, as the user left it. No mod can see the windows of another, so
+// each says in `shared` that it is there, and does itself what it is asked: only it knows whether that loses something.
+const liveKey = (mod, where) => `herdr-files.${where}.${mod}`, askKey = (mod, where) => `herdr-files.ask.${where}.${mod}`;
+/** Whether its floating window is open. */
+export const isOpen = (mod) => Boolean(shared(liveKey(mod, "window")));
+// The one floating window of a tool, and not one for a single file or note.
+const isMain = () => props()?.main === true;
+const setPlace = (mod, docked) => setShared(DOCKED, { ...shared(DOCKED), [mod]: docked });
+const ask = (mod, where, what) => setShared(askKey(mod, where), { ...what, at: Date.now() });
+
 /** Opens it in the panel. `about`: what it should show, as the window's props; without, it stays as it was. */
-export function openInPanel(mod, about = null) {
-  if (about) setShared(askKey(mod), { about, at: Date.now() });
+function openInPanel(mod, about = null) {
+  if (about) ask(mod, "panel", { about });
   run("layout.select", { stack: STACK, child: mod });
   run("layout.show", { id: PANEL });
 }
 
-export const openWindow = (mod, about = {}) => openOverlay({ mod, kind: "window", props: { ...about, float: true } });
+/** Opens a window of its own for one thing, such as a preview, beside the tool's window. */
+export const openExtra = (mod, about) => openOverlay({ mod, kind: "window", props: about });
 
-/** Opens it where the user has it. */
-export const openTool = (mod, about = {}) => (isDocked(mod) ? openInPanel(mod, about) : openWindow(mod, about));
+// By its key Herdr knows where it was left. One that was never moved opens in the middle, or beside the middle if others are open:
+// else it would hide them. An open one is replaced, in its place and on top.
+function openWindow(mod, about = {}) {
+  // It has one window.
+  if (panelShows() === mod) hidePanel();
+  const others = !isOpen(mod) && WINDOWS.some((other) => other !== mod && isOpen(other));
+  return openOverlay({ mod, kind: "window", key: mod, props: { ...about, main: true }, ...(others ? { at: beside(mod) } : {}) });
+}
+
+// A place of its own for each window, where it still fits. As it first opens, or as the user made it.
+const SIZES = { "file-transfer": ["file-transfer.size", 760, 640], "herdr-files-disk": ["herdr-files.size.disk", 600, 680], "herdr-files-agents": ["herdr-files.size.agents", 900, 640],
+  "herdr-files-drawer": ["herdr-files.size.drawer", 840, 600], "herdr-files-update": ["herdr-files.size.updates", 540, 420] };
+function beside(mod) {
+  const at = WINDOWS.indexOf(mod), [key, width, height] = SIZES[mod], size = shared(key), zoom = zoomed(), view = globalThis.window.viewport_size();
+  const fit = (want, room, side) => Math.round(Math.max(12, Math.min(want, room - 12 - side * zoom)));
+  return { x: fit(60 + 40 * at, view.width, size?.width || width), y: fit(50 + 34 * at, view.height, size?.height || height) };
+}
+
+/** Opens it where the user has it, or shows the open one. `about`: what to show, else it stays as it was. */
+export function openTool(mod, about = null) {
+  if (isDocked(mod)) openInPanel(mod, about);
+  else if (isOpen(mod)) ask(mod, "window", { about });
+  else openWindow(mod, about ?? {});
+}
 
 /** Moves this window into the panel or out of it, and remembers that. */
-export function move(mod, about) {
+function move(mod, about) {
   const docked = inPanel(), { overlay } = props() ?? {};
-  setShared(DOCKED, { ...shared(DOCKED), [mod]: !docked });
-  if (docked) { hidePanel(); openWindow(mod, about); }
+  setPlace(mod, !docked);
+  if (docked) openWindow(mod, about);
   else { openInPanel(mod, about); closeOverlay(overlay); }
 }
 
-/** For a window opened from the command palette, which knows nothing of docking: true if it goes to the panel instead. */
-export function goesToPanel(mod, cx) {
+/** Shows a tool in the panel (`docked`) or floating, from now on. */
+export function placeTool(mod, docked) {
+  if (isDocked(mod) === docked) return openTool(mod);
+  const from = docked ? "window" : "panel";
+  if (shared(liveKey(mod, from))) return ask(mod, from, { move: true });
+  setPlace(mod, docked);
+  if (docked) return openInPanel(mod, {});
+  openWindow(mod);
+}
+
+/** For a window opened from the command palette, which knows nothing of all this: true if this copy only passes that on. */
+export function passedOn(mod, cx) {
   const { overlay, ...about } = props() ?? {};
-  if (!overlay || Object.keys(about).length || !isDocked(mod)) return false;
-  cx.spawn(async () => { openInPanel(mod); closeOverlay(overlay); });
+  if (!overlay || Object.keys(about).length) return false;
+  cx.spawn(async (cx) => {
+    openTool(mod);
+    // Herdr may have ended without the window saying so.
+    for (let i = 0; i < 15 && !isDocked(mod) && shared(askKey(mod, "window")); i++) await cx.sleep(100);
+    if (asked(mod, "window") && !isDocked(mod)) { setShared(liveKey(mod, "window"), null); openWindow(mod); }
+    closeOverlay(overlay);
+  });
   return true;
 }
 
-// What it was asked to show, once. An old request is one that nobody took.
-function asked(mod) {
-  const ask = shared(askKey(mod));
-  if (!ask) return null;
-  setShared(askKey(mod), null);
-  return Math.abs(Date.now() - ask.at) < 10000 ? ask.about : null;
+// What it was asked, once. An old request is one that nobody took.
+function asked(mod, where) {
+  const what = shared(askKey(mod, where));
+  if (!what) return null;
+  setShared(askKey(mod, where), null);
+  return Math.abs(Date.now() - what.at) < 10000 ? what : null;
+}
+
+// Says that this copy is there, also after the tab bar forgot it.
+function alive(mod, where, view) {
+  view.mark ??= { key: liveKey(mod, where), id: `${Date.now()}-${Math.random()}` };
+  if (shared(view.mark.key) !== view.mark.id) setShared(view.mark.key, view.mark.id);
+}
+
+/** For the `close` of a window. */
+export function gone({ mark }) { if (mark && shared(mark.key) === mark.id) setShared(mark.key, null); }
+
+function moveAsked(mod, view, about) {
+  if (view.wait) notify({ title: `${NAMES[mod]} stays where it is for now`, body: view.wait, level: "warning" });
+  else move(mod, about());
+}
+
+/** Runs a floating window: `view.quit(cx)` closes it as its button does, `view.wait` tells why it can't go now, or null. */
+export function keepWindow(mod, view, cx) {
+  if (!isMain()) return;
+  alive(mod, "window", view);
+  cx.spawn(async (cx) => {
+    for (;;) {
+      await cx.sleep(120);
+      alive(mod, "window", view);
+      const what = asked(mod, "window");
+      if (!what) continue;
+      if (what.close) view.quit(cx);
+      else if (what.move) moveAsked(mod, view, () => view.about());
+      // A window opened anew is on top.
+      else if (what.about) (view.free && !view.wait ? openWindow : openExtra)(mod, what.about);
+      else if (!view.wait) openWindow(mod, view.about());
+    }
+  });
+}
+
+/** For the tab bar: forgets the windows of before Herdr's start, and does what was asked of one that is not there. */
+export function watchWindows(cx) {
+  if (checking()) return;
+  for (const mod of WINDOWS) for (const where of ["window", "panel"]) if (shared(liveKey(mod, where))) setShared(liveKey(mod, where), null);
+  cx.spawn(async (cx) => {
+    for (;;) {
+      await cx.sleep(500);
+      for (const mod of WINDOWS) for (const where of ["window", "panel"]) {
+        const what = shared(askKey(mod, where));
+        // What the panel should show waits there until it is up.
+        if (!what || Date.now() - what.at < 1200 || (where === "panel" && !what.move)) continue;
+        setShared(askKey(mod, where), null);
+        setShared(liveKey(mod, where), null);
+        if (what.move) placeTool(mod, where === "window");
+        else if (!what.close) openWindow(mod, what.about ?? {});
+      }
+    }
+  });
 }
 
 // The shown space, or null while Herdr is still changing to it.
@@ -95,21 +199,27 @@ function place() {
 }
 
 /** Runs the copy in the panel: `view.begin(cx, about)` at the start, for each request, and when another space is shown.
- *  Not while `view.free` is false. Then a request opens a window. */
+ *  With `back` in it, it is to show what it did when it was closed.
+ *  Not while `view.free` is false. Then a request opens a window.
+ *  `view.wait` as in keepWindow. */
 export function stayInPanel(mod, view, cx) {
   // `at`: the space it shows. What was asked for may be of another, so that holds only until the space changes.
   let at = place(), last = at;
-  const first = asked(mod);
+  alive(mod, "panel", view);
+  const first = asked(mod, "panel")?.about;
   let other = Boolean(first);
   if (first) view.handle.focus();
-  view.begin(cx, first ?? {});
+  view.begin(cx, first ?? { back: true });
   cx.spawn(async (cx) => {
     for (;;) {
       await cx.sleep(250);
-      const about = asked(mod);
+      alive(mod, "panel", view);
+      const what = asked(mod, "panel"), about = what?.about;
+      // Hidden, it may still be at another space.
+      if (what?.move) { moveAsked(mod, view, () => (panelShows() === mod || !view.free ? view.about() : {})); continue; }
       if (about) {
-        if (view.free) { at = last = place(); other = true; view.handle.focus(); view.begin(cx, about); }
-        else if (Object.keys(about).length) openWindow(mod, about);
+        if (view.free) { at = last = place(); other = true; view.handle.focus(); view.begin(cx, Object.keys(about).length ? about : { back: true }); }
+        else if (Object.keys(about).length) openExtra(mod, about);
         continue;
       }
       const now = place();
@@ -210,9 +320,11 @@ export function refreshButton(id, enabled, onClick, bare = false) {
     .when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => onClick(cx))).when(!enabled, (el) => el.opacity(0.45));
 }
 
-/** Dock, or Float in the panel. `wait`: why not now, or null. Null where the layout has no panel for it. */
+const canMove = (mod) => canDock(mod) && (inPanel() || isMain());
+
+/** Dock, or Float in the panel. `wait`: why not now, or null. Null where the layout has no panel for it, and in a window for one thing. */
 export function dockButton(mod, about, wait = null, bare = false) {
-  if (!canDock(mod)) return null;
+  if (!canMove(mod)) return null;
   const t = theme(), docked = inPanel();
   return headButton("herdr-files-dock", docked ? "float" : "dock", docked ? "Float" : "Dock", wait ?? (docked ? "Open as a floating window" : "Dock to the right panel"), bare)
     .border_color(`${t.accent}59`).bg(`${t.accent}1a`).text_color(t.accent)
@@ -222,18 +334,25 @@ export function dockButton(mod, about, wait = null, bare = false) {
 
 /** The free part of a window's top row: a double-click docks it, or takes it out. */
 export const titleBar = (el, mod, about, wait = null) => el.on_mouse_down("left", (e, cx) => {
-  if (e.click_count !== 2 || wait || !canDock(mod)) return;
+  if (e.click_count !== 2 || wait || !canMove(mod)) return;
   cx.stop_propagation();
   move(mod, about());
 });
 
-/** What a button of the tab bar does: opens the window, or shows and hides it in the panel.
- *  `choose(tool or null, cx)` changes the panel. Without it the button only opens the window. */
+/** What a button of the tab bar does: shows the window where the user has it, or closes it.
+ *  `choose(tool or null, cx)` changes the panel. Without it the button knows only floating windows. */
 export const toolButton = (choose = null) => (el, mod) => {
-  const t = theme(), on = choose !== null && panelShows() === mod;
-  return el.when(on, (el) => el.bg(t.selected).text_color(t.foreground))
+  const t = theme(), inside = choose !== null && panelShows() === mod;
+  return el.when(inside || isOpen(mod), (el) => el.bg(t.selected).text_color(t.foreground))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .on_click((_e, cx) => (on ? choose(null, cx) : choose && isDocked(mod) ? choose(mod, cx) : openWindow(mod)))
+    .on_click((e, cx) => {
+      // The second click of a double-click would close it again.
+      if ((e?.click_count ?? 1) > 1) return;
+      if (inside) choose(null, cx);
+      else if (isOpen(mod)) ask(mod, "window", { close: true });
+      else if (choose && isDocked(mod)) choose(mod, cx);
+      else openWindow(mod);
+    })
     .when(choose !== null && canDock(mod), (el) => el.on_mouse_down("right", (_e, cx) => {
       cx.stop_propagation();
       openOverlay({ mod: "herdr-files-dock", kind: "popup", width: 200, height: 72, props: { tool: mod } });

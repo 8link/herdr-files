@@ -4,7 +4,7 @@
 
 ![The Drawer with a prompt open](drawer.png)
 
-Open **Drawer** in the tab bar. It saves changes as you type. You can also [save selected terminal text](files.md#right-click-menu-in-the-terminal) as a note or prompt.
+Open **Drawer** in the tab bar. It saves changes as you type, and opens again as you left it: the same tab, search and open note or prompt. You can also [save selected terminal text](files.md#right-click-menu-in-the-terminal) as a note or prompt.
 
 ## Notes
 

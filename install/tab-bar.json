@@ -13,7 +13,7 @@
   },
   {
     "old": "import { spaces, panes, checking, run,",
-    "new": "import { toolButton, dockedTools } from \"./dock.js\";\nimport { spaces, panes, checking, run,"
+    "new": "import { toolButton, dockedTools, watchWindows } from \"./dock.js\";\nimport { spaces, panes, checking, run,"
   },
   {
     "old": "const enabled = shared(\"workspace.panels\") ?? [\"files\", \"changes\"];",

@@ -28,12 +28,16 @@ are replaced, others stay. The sorting and window size are remembered.
 ![Transfer docked in Herdr's right panel](docked.png)
 
 Transfer, Disk space, AI agents and Drawer open as floating windows. **Dock** at the top moves the window into Herdr's right panel, **Float** takes it out again.
-A double-click on the window's top row does the same. Folder and selection stay. Each window remembers where you want it.
+A double-click on the window's top row does the same. Folder and selection stay. Each tool remembers its place, and opens there from everywhere: the tab bar, the menus and the command palette.
 
-- The button of a docked window in the tab bar shows and hides it, as with **Files**. The panel shows one thing at a time; drag its edge for more room.
-- To open a window in the other place just this once, right-click its button.
+- The button in the tab bar shows and closes the window, docked or floating. It is highlighted while the window is open.
+- Docked, the tools take turns: opening one puts it in place of the other. Drag the panel's edge for more room.
+- Floating, all can be open at once, one window each. A window opens where you left it.
+- A right-click on the button also changes the place: **Floating window** or **Docked on the right**.
+- **AI agents** opens again on the agent and tab you left, Drawer on the same note or prompt.
 - A docked window goes with the space you are in. It waits while files are copied or a file is open for editing.
 - Hiding the panel doesn't stop a copy: it goes on, and a message tells when it is done.
+- While files are copied, or something is not finished, a window stays open where it is, and says why.
 - Updates, the viewer and the small preview and download windows always float. In a layout without Herdr's right panel there is no **Dock**.
 
 ## Right-click menu in the terminal

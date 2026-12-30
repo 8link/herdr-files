@@ -10,10 +10,12 @@ import { connect, disconnect, isReady, hasRule, save, canSave, RULE } from "./ag
 import { inventory, sessionsOf } from "./inventory.js";
 import { usageOf, tellsUsage, until } from "./usage.js";
 import { machine, agentsHost, CHANGED } from "./agents-button.js";
-import { inPanel, stayInPanel, goesToPanel, hidePanel, measured, sizeOf, resizable, ROOM, BARE, dockButton, closeButton, refreshButton, titleBar, patience } from "./dock.js";
+import { inPanel, stayInPanel, passedOn, keepWindow, gone, hidePanel, measured, sizeOf, resizable, ROOM, BARE, dockButton, closeButton, refreshButton, titleBar, patience } from "./dock.js";
 
 const MONO = "Geist Mono", SIDE = 272;
 const SIZE = { key: "herdr-files.size.agents", start: { width: 900, height: 640 }, least: { width: 420, height: 400 } };
+// Which agent and tab were shown last.
+const VIEW = "herdr-files.agents.view";
 // What the agents said last: opening the window again within a minute does not ask again.
 const USAGE = new Map(), FRESH = 60000;
 const message = (e) => String(e?.message ?? e);
@@ -38,7 +40,8 @@ export default class Agents extends View {
     if (checking()) return;
     this.calm = patience(cx);
     if (this.docked) return stayInPanel("herdr-files-agents", this, cx);
-    if (this.moved = goesToPanel("herdr-files-agents", cx)) return;
+    if (this.moved = passedOn("herdr-files-agents", cx)) return;
+    keepWindow("herdr-files-agents", this, cx);
     this.handle.focus();
     this.begin(cx, props() ?? {});
   }
@@ -61,12 +64,16 @@ export default class Agents extends View {
   // Starts, or starts over with something else to show: see the props above.
   begin(cx, about) {
     this.reset();
+    // Opened again, it shows the agent and the tab it did when it was closed.
+    if (about.back || (!this.docked && about.machine === undefined && !about.tab)) about = { ...about, ...shared(VIEW) };
     if (about.tab) Object.assign(this, { at: about.at, tab: about.tab });
     this.on = about.machine !== undefined ? about.machine : machine();
     // Of another place without a folder, nothing: the shown terminal's would be another project's.
     this.cwd = (about.machine !== undefined ? about.folder : focused()?.cwd) || null;
     this.look(cx);
   }
+
+  keepView() { setShared(VIEW, { at: this.at, tab: this.tab }); }
 
   look(cx, again = false) { this.work(cx, "Looking…", null, (cx) => this.ask(cx, again)); }
 
@@ -191,6 +198,11 @@ export default class Agents extends View {
     });
   }
 
+  quit(cx) { this.leave(cx, () => closeOverlay(props().overlay)); }
+
+  // Herdr calls this when the window goes away.
+  async close() { gone(this); }
+
   // Closes the open file, then does `next`. Asks first if that loses something.
   leave(cx, next = null, sure = false) {
     const { file } = this;
@@ -231,7 +243,7 @@ export default class Agents extends View {
     // Two settings folders of one agent share its terminals: which uses which is not known.
     const running = (a) => sessions.get(a.key) ?? [];
     const agent = agents.find((a) => a.id === this.at) ?? (this.at === "links" ? null : agents[0] ?? null), links = this.at === "links";
-    const go = (id, cx) => this.leave(cx, () => { this.at = id; this.note = this.error = null; });
+    const go = (id, cx) => this.leave(cx, () => { this.at = id; this.note = this.error = null; this.keepView(); });
 
     const usage = (a) => USAGE.get(`${this.on ?? ""}|${a.id}`);
     const alarm = (used, calm) => (used >= 95 ? t.ansi1 : used >= 80 ? t.ansi3 : calm);
@@ -318,7 +330,7 @@ export default class Agents extends View {
           .child(div().truncate().font_semibold().child(a.name)).child(div().truncate().text_size(12).text_color(t.muted).child(about1(a)))))
         .child(h_flex().flex_none().when(narrow, (el) => el.flex_wrap()).gap(4).px(4).children(all.map(([id, label, n]) => hold(h_flex().id(`tab-${id}`)).h(28).px(9).gap(5).items_center().rounded(7).cursor_pointer()
           .when(id === tab, (el) => el.bg(t.selected)).when(id !== tab, (el) => el.text_color(t.muted).hover((s) => s.bg(t.hover)))
-          .on_click((_e, cx) => { this.tab = id; cx.notify(); }).child(label).child(div().text_size(11).text_color(t.dim).child(String(n))))))
+          .on_click((_e, cx) => { this.tab = id; this.at ??= a.id; this.keepView(); cx.notify(); }).child(label).child(div().text_size(11).text_color(t.dim).child(String(n))))))
         .when(!a.instructions, (el) => el.child(div().flex_none().px(8).child(quiet("Which files this agent reads is not known here yet, so only its terminals are shown."))))
         .child(lists[tab](a));
     };
@@ -369,7 +381,7 @@ export default class Agents extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(docked ? 14 : 15).font_semibold().child(`AI agents on ${this.on ?? "this computer"}`))
         // In the panel a file stays open while it is hidden.
         .children([refreshButton("agents-again", idle && !file, (cx) => this.look(cx, true), narrow), dockButton("herdr-files-agents", () => this.about(), this.wait, bare),
-          closeButton("agents-close", (cx) => (docked ? close() : this.leave(cx, close)), bare)].filter(Boolean)))
+          closeButton("agents-close", (cx) => (docked ? close() : this.quit(cx)), bare)].filter(Boolean)))
       .child((narrow ? v_flex() : h_flex()).flex_1().min_h(0).rounded(9).border_1().border_color(t.border).overflow_hidden()
         .when(!narrow || !file, (el) => el.child(side)).child(div().flex_1().min_w(0).min_h(0).when(!narrow, (el) => el.h_full()).px(8).py(10).child(pane)))
       .when(Boolean(this.error ?? this.note), (el) => el.child(div().flex_none().text_color(this.error ? t.ansi1 : t.ansi2).child(this.error ?? this.note)))
