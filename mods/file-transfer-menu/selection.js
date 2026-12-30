@@ -25,6 +25,23 @@ export function selectedText(selection, read) {
   return text.trim();
 }
 
+// Too few signs to tell that it is the text on the screen.
+const LEAST = 3;
+// Without what a program adds or leaves out when it copies: spaces, frames, and the signs of Markdown.
+const bare = (text) => text.replace(/[\s│┃▌▎`*_()[\]<>]+/g, "");
+
+/** Programs that take the whole screen, such as Claude Code and Grok, often select text themselves. Herdr does not
+ *  know of that, but they copy it at once. So this is `copied`, the clipboard's text, if it is on the screen (`rows`
+ *  as Herdr gives them), else "". */
+export function copiedText(copied, rows) {
+  const text = (copied ?? "").replace(/\r\n?/g, "\n").trim();
+  if (!text || text.length > 4096 || text.split("\n").length > MOST_ROWS) return "";
+  const screen = bare(rows.map(({ cells }) => cells.map((c) => c.text || " ").join("")).join(""));
+  // Grok may show a link's text only, and copies its address too.
+  const shown = [text, text.replace(/https?:\/\/[^\s)>\]]+/gi, "")].map(bare);
+  return shown.some((t) => t.length >= LEAST && screen.includes(t)) ? text : "";
+}
+
 /** The web address in selected text, or null. Only http and https, so that nothing else can be started. */
 export function webAddress(text) {
   const lines = text.split("\n").map((l) => l.replace(/^[\s│┃]+|[\s│┃]+$/g, ""));

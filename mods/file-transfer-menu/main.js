@@ -6,7 +6,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { run, props, closeOverlay, openOverlay, theme, terminals, panes, focused, terminalRows } from "herdr";
-import { selectedText, webAddress } from "./selection.js";
+import { selectedText, copiedText, webAddress } from "./selection.js";
 
 const TRANSFER = "transfer", LINE = "line", WEB = "web", COPY = "terminal.copy", PASTE = "terminal.paste";
 
@@ -22,7 +22,17 @@ const isFocused = ({ pane, terminal }) => { const f = focused(); return f?.pane 
 // What is selected in the terminal the menu is for.
 const selected = (term) => (term?.selection ? selectedText(term.selection, (from, count) => terminalRows(term.address, from, count)) : "");
 
-function items() {
+// What a program that takes the whole screen has selected itself. Elsewhere the clipboard is not read.
+function selectedByProgram(cx) {
+  const target = props()?.target ?? {};
+  const term = terminals().find((t) => t.address === target.terminal);
+  if (!term || term.selection || panes().find((p) => p.pane === target.pane)?.scroll) return "";
+  const total = terminalRows(term.address, 0, 1)?.total ?? 0;
+  const rows = total ? terminalRows(term.address, Math.max(0, total - 128), 128)?.rows ?? [] : [];
+  return rows.length ? copiedText(cx.read_from_clipboard(), rows) : "";
+}
+
+function items(byProgram) {
   const target = props()?.target ?? {};
   const all = terminals();
   const term = all.find((t) => t.address === target.terminal);
@@ -31,7 +41,7 @@ function items() {
   const pane = panes().find((p) => p.pane === target.pane), inTab = Boolean(pane);
   // Herdr copies from and pastes into the focused pane, so only where that is sure to be this terminal.
   const reachable = inTab && (pane.terminal === target.terminal || isFocused(target));
-  const text = selected(term);
+  const text = selected(term) || byProgram;
   // Of any text: whether it names a file shows only when looked for.
   const url = webAddress(text);
   const preview = url ? [["Preview", WEB, url]] : text ? [["Preview", TRANSFER, { terminal: target.terminal, preview: text }]] : [];
@@ -59,6 +69,7 @@ function items() {
 export default class TransferMenu extends View {
   init(_props, cx) {
     this.at = 0;
+    this.byProgram = selectedByProgram(cx);
     this.handle = cx.focus_handle();
     this.handle.focus();
   }
@@ -81,7 +92,7 @@ export default class TransferMenu extends View {
 
   render(_cx) {
     const t = theme();
-    const all = items(), list = all.filter((i) => i[1] !== LINE);
+    const all = items(this.byProgram), list = all.filter((i) => i[1] !== LINE);
     this.at = Math.max(0, Math.min(this.at, list.length - 1));
     return v_flex().id("transfer-menu").track_focus(this.handle).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8)
       .on_key_down((e, cx) => {

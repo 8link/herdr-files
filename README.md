@@ -72,7 +72,9 @@ Preview: the file opens on your computer. If there is no such file, a small wind
 - Quotes, brackets and line numbers around the path don't matter, nor does a path broken over two rows.
 - If the path is a folder, the files window opens there.
 - A web address, such as `http://192.168.1.20:8080`, opens in the browser on your computer. `localhost` there means your computer, not the server.
-- If the program in the terminal takes the mouse, hold Shift to select and to right-click.
+- Programs that take the whole screen, such as Grok and Claude Code in full screen, select text themselves and copy it at once. There the menu
+  looks at the clipboard when it opens, and offers Preview if that text is on the screen. The text is not kept or sent anywhere.
+  If a program doesn't copy what you select, hold Shift while selecting.
 
 ### Right-click menu of a space
 

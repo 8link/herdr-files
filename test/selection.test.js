@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
-import { selectedText, webAddress } from "../mods/file-transfer-menu/selection.js";
+import { selectedText, copiedText, webAddress } from "../mods/file-transfer-menu/selection.js";
 import { pathsIn, firstPath } from "../mods/file-transfer/transfer.js";
 
 const row = (text, wrapped = false) => ({ wrapped, cells: [...text].map((c) => ({ text: c === " " ? "" : c, wide: c === "日" })) });
@@ -21,6 +21,18 @@ test("reads the selected cells, in either direction and over wrapped rows", () =
   assert.equal(selectedText(null, read), "");
   assert.equal(selectedText(at(0, 0, 500, 0), read), "");
   assert.equal(selectedText(at(0, 0, 0, 3), () => null), "");
+});
+
+test("takes copied text only if it is on the screen", () => {
+  const screen = [row("│ Look: http://192.168.1.2:8088/pro │"), row("│ ba/ and `src/a.js` or the docs    │")];
+  const same = (text, want = text) => assert.equal(copiedText(text, screen), want, text);
+  same("http://192.168.1.2:8088/proba/");
+  same("http://192.168.1.2:8088/pro\r\nba/\r\n", "http://192.168.1.2:8088/pro\nba/");
+  same("`src/a.js`");
+  same("src/a.js");
+  same("[the docs](https://a.pl/x)");
+  for (const other of ["src/b.js", "https://a.pl/x", "a", "", undefined, "Look: ".repeat(1000)]) same(other, "");
+  assert.equal(copiedText("src/a.js", []), "");
 });
 
 test("finds the web address in what programs print", () => {
