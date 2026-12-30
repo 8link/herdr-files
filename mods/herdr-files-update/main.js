@@ -7,7 +7,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { hc, run, props, closeOverlay, theme, window, settings, appHome, readTextFile, shared, setShared, checking, updates } from "herdr";
 import { updateCommand, outcome } from "./update.js";
-import { FOUND, look, isDue, holdUp, installed } from "./versions.js";
+import { FOUND, HOME, STALE, UPDATING, look, isDue, holdUp, updating, installed, sourceOf, isStale } from "./versions.js";
 
 const RUN = "herdr-files.update", MONO = "Geist Mono";
 const time = (at) => { const d = new Date(at), two = (n) => String(n).padStart(2, "0"); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
@@ -18,13 +18,14 @@ export default class Update extends View {
     this.state = "versions"; // then "ask", "running", and "none", "updated" or "failed"
     this.text = "";        // what the installer printed
     this.version = null;   // the installed one's commit
+    this.stale = false;    // whether Herdr's tab bar or sidebar is newer than the copies
+    this.source = HOME;
     this.looking = false;
     this.error = null;
     if (checking()) return;
     this.handle.focus();
-    this.command = updateCommand({ windows: window()?.platform === "windows", wsl: Boolean(settings()?.wsl), home: appHome() });
     cx.spawn(async (cx) => {
-      this.version = await installed(readTextFile, appHome());
+      await this.know();
       cx.notify();
       if (updates().mode !== "off" && isDue(shared(FOUND), this.version, true)) this.look(cx);
     });
@@ -34,6 +35,15 @@ export default class Update extends View {
     if (terminal) { this.state = "running"; this.follow(cx, terminal, true); }
   }
 
+  // What is installed, and from where.
+  async know() {
+    this.source = await sourceOf(readTextFile, appHome());
+    this.command = updateCommand({ windows: window()?.platform === "windows", wsl: Boolean(settings()?.wsl), home: appHome(), source: this.source });
+    this.stale = await isStale(readTextFile, appHome());
+    setShared(STALE, this.stale);
+    this.version = await installed(readTextFile, appHome());
+  }
+
   // Looks for a newer herdr-files; with `all` for a newer Herdr and core too.
   look(cx, all = false) {
     if (this.looking) return;
@@ -41,7 +51,7 @@ export default class Update extends View {
     cx.notify();
     if (all && !updates().off_because && updates().checks !== false) this.ask("app.check_updates");
     cx.spawn(async (cx) => {
-      try { setShared(FOUND, await look(fetch, this.version)); } catch (e) { this.error = `herdr-files: ${String(e?.message ?? e)}`; }
+      try { setShared(FOUND, await look(fetch, this.version, this.source)); } catch (e) { this.error = `herdr-files: ${String(e?.message ?? e)}`; }
       this.looking = false;
       cx.notify();
     });
@@ -54,16 +64,24 @@ export default class Update extends View {
     this.state = "running";
     this.text = "";
     cx.notify();
-    // Another window may have started one meanwhile.
+    // Another window may have started one meanwhile, or be about to.
     if (shared(RUN)) return this.follow(cx, shared(RUN), false);
+    const other = updating(shared);
+    if (!other) setShared(UPDATING, Date.now());
     cx.spawn(async (cx) => {
       try {
+        if (other) {
+          for (let i = 0; i < 100 && !shared(RUN) && updating(shared); i++) await cx.sleep(200);
+          if (!shared(RUN)) throw new Error("Another window was updating, but its installer is not to be found. Try again in a minute.");
+          return this.follow(cx, shared(RUN), false);
+        }
         const r = await hc(["run", "--json", "--bg", "--no-notify", "--no-parent", "--", ...this.command.argv]);
         if (r.code !== 0) throw new Error(r.stderr.trim() || "Cannot start the installer");
         const terminal = JSON.parse(r.stdout).address;
         setShared(RUN, terminal);
         this.follow(cx, terminal, false);
       } catch (e) {
+        if (!other) setShared(UPDATING, null);
         this.text = String(e?.message ?? e);
         this.state = "failed";
         cx.notify();
@@ -73,12 +91,14 @@ export default class Update extends View {
 
   // `found`: from before this copy was loaded, perhaps long ago.
   follow(cx, terminal, found) {
+    // Only its own: another window may have started a new one.
+    const over = () => { if (shared(RUN) === terminal) { setShared(RUN, null); setShared(UPDATING, null); } };
     cx.spawn(async (cx) => {
       for (let misses = 0; ; await cx.sleep(300)) {
         const [now, screen] = await Promise.all([hc(["get", "--json", terminal]), hc(["read", "--lines", "200", terminal])]).catch(() => [{ code: 1 }, { code: 1 }]);
         if (now.code !== 0) {
           if (++misses < 5) continue;
-          setShared(RUN, null);
+          over();
           this.state = found && !this.text ? "versions" : "failed";
           this.text ||= found ? "" : "Lost track of the installer.";
           break;
@@ -90,14 +110,15 @@ export default class Update extends View {
           const old = found && !this.seen && t.finished_ms < Date.now() - 60000;
           this.state = old ? "versions" : outcome(t.exit_code, this.text);
           if (old) this.text = "";
-          setShared(RUN, null);
+          over();
           await hc(["rm", terminal]).catch(() => {});
           break;
         }
         this.seen = true;
+        if (Date.now() - (shared(UPDATING) || 0) > 20000) setShared(UPDATING, Date.now());
         cx.notify();
       }
-      this.version = await installed(readTextFile, appHome());
+      await this.know();
       cx.notify();
       if (this.state === "none" || this.state === "updated") this.look(cx);
     });
@@ -179,9 +200,10 @@ export default class Update extends View {
       : core.ready ? [`${core.ready} is available. Your terminals keep running.`, act("up-core", "Update", "app.update_core"), true]
       : u.checks === false ? ["This build does not check for a newer one."] : [upToDate];
     const ahead = known?.ahead ?? 0;
+    const changed = "Herdr has a newer tab bar or sidebar than the copies herdr-files uses. Update makes them anew.";
     const own = [this.looking ? "Checking…" : ahead ? `${known.more ? "At least " : ""}${ahead} ${ahead === 1 ? "change" : "changes"} since your version:`
-      : known?.ahead === 0 ? "Up to date." : !this.version ? "It was not installed from GitHub, so what is newer is not known. Update gets the version from there." : "What is newer is not known yet.",
-      known?.ahead !== 0 && this.command ? small("up-files", "Update", (cx) => { this.state = "ask"; cx.notify(); }) : null, ahead > 0,
+      : this.stale ? changed : known?.ahead === 0 ? "Up to date." : !this.version ? "It was not installed from GitHub, so what is newer is not known. Update gets the version from there." : "What is newer is not known yet.",
+      (this.stale || known?.ahead !== 0) && this.command ? small("up-files", "Update", (cx) => { this.state = "ask"; cx.notify(); }) : null, ahead > 0 || this.stale,
       ahead ? [v_flex().gap(3).text_size(12).children(known.changes.slice(0, 6).map((c) => h_flex().gap(7).items_start().child(div().flex_none().text_color(t.dim).child("•")).child(div().flex_1().min_w(0).child(c))))
         .when(ahead > 6, (el) => el.child(div().pl(14).text_color(t.dim).child(`and ${ahead - 6}${known.more ? " or more" : ""} earlier`)))] : []];
 
@@ -200,7 +222,7 @@ export default class Update extends View {
       .child(v_flex().flex_none().rounded(9).border_1().border_color(t.border).bg(t.background)
         .child(row("Herdr", app.version, herdr[0], Boolean(herdr[2]), herdr[1])).child(line())
         .child(row("herdr-core", core.version, base[0], Boolean(base[2]), base[1])).child(line())
-        .child(row("herdr-files", this.version?.slice(0, 7), own[0], own[2], own[1], own[3])))
+        .child(row(this.source.repo === HOME.repo && this.source.ref === HOME.ref ? "herdr-files" : `${this.source.repo} (${this.source.ref})`, this.version?.slice(0, 7), own[0], own[2], own[1], own[3])))
       .when(Boolean(this.error), (el) => el.child(div().text_color(t.ansi1).child(this.error)))
       .child(div().text_size(12).text_color(t.dim).child(`${u.mode === "off" ? "Automatic checks are off in Herdr's settings." : "Checked at every start of Herdr and every hour."}${checked.length ? ` Last check at ${time(Math.max(...checked))}.` : ""}`));
   }

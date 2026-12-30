@@ -639,13 +639,17 @@ export default class FileTransfer extends View {
 
   // Copies the files, showing them and their progress.
   async run(direction, files, cx) {
+    // The installer replaces this window's code, which would cut the copying short.
+    if (Math.abs(Date.now() - (shared("herdr-files.updating") || 0)) < 60000) throw new Error("herdr-files is being updated. Try again in a minute.");
     this.rows = files.map((f) => ({ name: f.name, size: f.size, state: "waiting" }));
     this.job = { verb: direction === "send" ? "Sending" : "Downloading" };
     this.busy = null;
     cx.notify();
     // The Updates window waits for this: an update loads this window anew.
     const { job } = this;
-    cx.spawn(async (cx) => { for (; this.job === job; await cx.sleep(2000)) setShared("herdr-files.busy-transfer", Date.now()); setShared("herdr-files.busy-transfer", null); });
+    // Left to run out at the end: another window may be copying too.
+    setShared("herdr-files.busy-transfer", Date.now());
+    cx.spawn(async (cx) => { while (await cx.sleep(1000), this.job === job) setShared("herdr-files.busy-transfer", Date.now()); });
     try {
       if (this.on) this.machine ??= await findMachine(this.host(cx), this.on);
       const results = await transfer(this.host(cx), this.machine, direction, files, this.job, (i, change) => {

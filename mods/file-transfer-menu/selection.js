@@ -27,19 +27,22 @@ export function selectedText(selection, read) {
 
 // Too few signs to tell that it is the text on the screen.
 const LEAST = 3;
-// Without what a program adds or leaves out when it copies: spaces, frames, and the signs of Markdown.
-const bare = (text) => text.replace(/[\s│┃▌▎`*_()[\]<>]+/g, "");
+// Without frames, and the signs of Markdown that a program adds or leaves out when it copies.
+const plain = (text) => text.replace(/[│┃▌▎]/g, " ").replace(/[`*]/g, "");
 
 /** Programs that take the whole screen, such as Claude Code and Grok, often select text themselves. Herdr does not
- *  know of that, but they copy it at once. So this is `copied`, the clipboard's text, if it is on the screen (`rows`
- *  as Herdr gives them), else "". */
+ *  know of that, but they copy it at once. So this is `copied`, the clipboard's text, if all of it is on the screen
+ *  (`rows` as Herdr gives them), else "": an address that is not to be seen there may be an old one. */
 export function copiedText(copied, rows) {
   const text = (copied ?? "").replace(/\r\n?/g, "\n").trim();
   if (!text || text.length > 4096 || text.split("\n").length > MOST_ROWS) return "";
-  const screen = bare(rows.map(({ cells }) => cells.map((c) => c.text || " ").join("")).join(""));
-  // Grok may show a link's text only, and copies its address too.
-  const shown = [text, text.replace(/https?:\/\/[^\s)>\]]+/gi, "")].map(bare);
-  return shown.some((t) => t.length >= LEAST && screen.includes(t)) ? text : "";
+  const wanted = plain(text).replace(/\s+/g, " ").trim();
+  if (wanted.length < LEAST) return "";
+  const lines = rows.map(({ cells }) => plain(cells.map((c) => c.text || " ").join("")).trimEnd());
+  // Programs break long addresses and paths themselves, at the end of a full row. Other rows are not one word.
+  const full = 0.85 * Math.max(...lines.map((l) => l.length));
+  const screen = (join) => lines.map((l) => l.trim() + (join && l.length >= full ? "" : " ")).join("").replace(/\s+/g, " ");
+  return screen(false).includes(wanted) || screen(true).includes(wanted) ? text : "";
 }
 
 /** The web address in selected text, or null. Only http and https, so that nothing else can be started. */

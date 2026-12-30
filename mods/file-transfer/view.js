@@ -32,8 +32,8 @@ const PLAIN = words("txt log csv tsv ini conf cfg cnf env properties lock list t
 // Without an extension, but always text.
 const NAMES = words("makefile dockerfile containerfile jenkinsfile vagrantfile gemfile rakefile procfile caddyfile justfile brewfile license licence copying readme changelog authors contributors notice todo version codeowners");
 const AUDIO = words("mp3 wav ogg oga opus flac m4a aac"), VIDEO = words("mp4 m4v mov mkv webm avi mpg mpeg"), PICTURES = words("tif tiff heic heif avif ico");
-const BINARY = words("zip tar gz tgz bz2 tbz2 xz txz zst lz4 7z rar jar war ear whl deb rpm apk aab ipa dmg pkg msi msix iso img vhd vhdx vmdk qcow2 exe dll sys com so dylib a o obj lib pdb class pyc pyo wasm node " +
-  "db sqlite sqlite3 mdb accdb dump rdb frm ibd woff woff2 ttf otf eot psd ai sketch fig xcf blend stl glb pt pth onnx gguf safetensors npy npz pkl parquet p12 pfx jks keystore swp");
+const BINARY = words("zip tar gz tgz bz2 tbz2 xz txz zst lz4 7z rar jar war ear whl deb rpm apk aab ipa dmg pkg msi msix iso img vhd vhdx vmdk qcow2 exe dll sys com so dylib a o lib pdb class pyc pyo wasm node " +
+  "db sqlite sqlite3 mdb accdb rdb frm ibd woff woff2 ttf otf eot psd ai sketch fig xcf blend stl glb pt pth onnx gguf safetensors npy npz pkl parquet p12 pfx jks keystore swp");
 
 /** What a file is, as far as its name and size tell: { icon, label, opens }. `opens`: "here", which a double-click
  *  does, "app" by Preview only, "maybe" here if it turns out to be text, or "no". */

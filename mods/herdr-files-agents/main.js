@@ -4,7 +4,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
-import { props, closeOverlay, theme, settings, checking, setShared, focused, terminals } from "herdr";
+import { props, closeOverlay, theme, settings, checking, shared, setShared, focused, terminals } from "herdr";
 import { connect, disconnect, isReady, hasRule, save, canSave, RULE } from "./agents.js";
 import { inventory, sessionsOf } from "./inventory.js";
 import { usageOf, tellsUsage, until } from "./usage.js";
@@ -39,7 +39,8 @@ export default class Agents extends View {
     this.handle.focus();
     const about = props();
     this.on = about?.machine !== undefined ? about.machine : machine();
-    this.cwd = about?.folder || (focused()?.cwd ?? null);
+    // Of another place without a folder, nothing: the shown terminal's would be another project's.
+    this.cwd = (about?.machine !== undefined ? about.folder : focused()?.cwd) || null;
     this.look(cx);
   }
 
@@ -111,6 +112,8 @@ export default class Agents extends View {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
+        // The installer replaces this window's code, and what is typed meanwhile would be lost.
+        if (!fixed && Math.abs(Date.now() - (shared("herdr-files.updating") || 0)) < 60000) throw new Error("herdr-files is being updated. Try again in a minute.");
         const host = agentsHost(), text = await host.read(path, { on: this.on });
         if (text === null && !make) throw new Error(`${this.short(path)} is not there any more`);
         const old = text ?? undefined, bom = old?.startsWith("\ufeff") ?? false, crlf = old?.includes("\r\n") ?? false;
@@ -124,7 +127,10 @@ export default class Agents extends View {
           file.dirty = dirty;
           cx.notify();
           // The Updates window waits for this: an update loads this window anew.
-          if (dirty) cx.spawn(async (cx) => { for (; file.dirty && this.file === file; await cx.sleep(2000)) setShared("herdr-files.busy-agents", Date.now()); setShared("herdr-files.busy-agents", null); });
+          // Left to run out at the end: another window may have a file open too.
+          if (!dirty) return;
+          setShared("herdr-files.busy-agents", Date.now());
+          cx.spawn(async (cx) => { while (await cx.sleep(1000), file.dirty && this.file === file) setShared("herdr-files.busy-agents", Date.now()); });
         });
         this.file = file;
         if (!file.fixed) file.editor.focus();

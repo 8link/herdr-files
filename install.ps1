@@ -87,13 +87,157 @@ function Add-Button($file, $from, [string[]]$buttons) {
     }
     $code
 }
-# The buttons' own code, which the tab bar has to have beside it.
-function Copy-ButtonFiles($from) {
-    foreach ($file in "herdr-files-disk\disk.js", "herdr-files-disk\disk-button.js", "herdr-files-disk\workspace.js", "herdr-files-agents\agents.js", "herdr-files-agents\agents-button.js", "herdr-files-update\versions.js", "herdr-files-update\updates-button.js") { Copy-Item -LiteralPath (Join-Path $from "mods\$file") -Destination (Join-Path $mods $bar) -Force }
+# The copies of Herdr's tab bar and sidebar with our parts added. install\copies.py does the same for install.sh.
+# copies.json tells what is changed and added, and herdr-files.json in a copy what it was made of.
+$note = "herdr-files.json"
+# Herdr itself puts the .d.ts and jsconfig.json into every mod, and changes them with its updates.
+function Get-Names($folder) { Get-ChildItem -LiteralPath $folder -File -Force | Where-Object { $_.Name -cnotin $note, "jsconfig.json" -and -not $_.Name.EndsWith(".d.ts") -and -not $_.Name.StartsWith(".herdr-files-") } | ForEach-Object { $_.Name } }
+function Get-Digest($path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() }
+function Get-Lengths($folder) {
+    $lengths = @{}
+    if (Test-Path -LiteralPath $folder) { foreach ($file in Get-Names $folder) { if ($file.EndsWith(".js")) { $lengths[$file] = (Read-Text (Join-Path $folder $file)).Length } } }
+    $lengths
 }
-# The menu's own code, which the sidebar has to have beside it.
-function Copy-MenuFiles($from) {
-    foreach ($file in "workspace.js", "space-menu.js") { Copy-Item -LiteralPath (Join-Path $from "mods\herdr-files-disk\$file") -Destination (Join-Path $mods $side) -Force }
+function Get-Note($copy) {
+    $path = Join-Path $copy $note
+    if (Test-Path -LiteralPath $path) { try { Read-Text $path | ConvertFrom-Json } catch { $null } }
+}
+function Put-File($path, $bytes) {
+    if (Test-Path -LiteralPath $path) {
+        if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -ceq [Convert]::ToBase64String($bytes)) { return }
+        Save-Text $path $utf8.GetString($bytes)
+    } else { [IO.File]::WriteAllBytes($path, $bytes) }
+}
+function Put-Note($copy, $source, $made) {
+    $text = ConvertTo-Json @{ source = $source; made = $made }
+    [IO.File]::WriteAllText((Join-Path $copy $note), $text, $utf8)
+}
+function Add-Ours($from, $parts, $copy) {
+    foreach ($file in $parts.add) { Put-File (Join-Path $copy ($file -split "/")[-1]) ([IO.File]::ReadAllBytes((Join-Path $from "mods/$file"))) }
+}
+function Back-Up($path) {
+    $folder = Join-Path $root "herdr-files-backup"
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    $to = Join-Path $folder ((Get-Date -Format "yyyyMMdd-HHmmss-") + (Split-Path $path -Leaf))
+    Copy-Item -LiteralPath $path -Destination $to -Recurse
+    $to
+}
+# Whether Herdr has other files than those the copies were made of.
+function Test-Stale {
+    foreach ($name in "sheet-tabs", "sheet-side") {
+        $old = Get-Note (Join-Path $mods "$name-herdr-files")
+        if (-not $old -or -not $old.source) { continue }
+        foreach ($file in $old.source.PSObject.Properties) {
+            $path = Join-Path $mods "$name\$($file.Name)"
+            if (-not (Test-Path -LiteralPath $path) -or (Read-Text $path).Length -ne $file.Value) { return $true }
+        }
+    }
+    $false
+}
+# The copy of Herdr's $name with our parts, new or made anew; whether there is one to use.
+# Not where it is used until it is complete.
+function Make-Copy($name, $from) {
+    $parts = (Read-Text (Join-Path $from "install\copies.json") | ConvertFrom-Json).$name
+    $source = Join-Path $mods $name
+    $copy = "$source-herdr-files"
+    $fresh = "$copy-new"
+    if (Test-Path -LiteralPath $fresh) { Remove-Item -LiteralPath $fresh -Recurse -Force }
+    $fits = $true
+    foreach ($file in $parts.change.PSObject.Properties) { if (-not (Add-Button (Join-Path $source $file.Name) $from $file.Value)) { $fits = $false } }
+    if (-not $fits) {
+        if (-not (Test-Path -LiteralPath $copy)) { return $false }
+        Write-Host "This Herdr version's $name is different, so your copy of the one before stays."
+        Add-Ours $from $parts $copy
+        $old = Get-Note $copy
+        Put-Note $copy (Get-Lengths $source) $(if ($old) { $old.made })
+    } else {
+        $r = Herdr @("do", "mod.clone", "--name", $name, "--as", "$name-herdr-files-new")
+        if (-not $r.Ok) { Fail "cannot copy Herdr's ${name}: $($r.Output) $($r.Error)" }
+        Wait-File (Join-Path $fresh "mod.json")
+        foreach ($file in $parts.change.PSObject.Properties) {
+            $path = Join-Path $fresh $file.Name
+            $code = Add-Button $path $from $file.Value
+            if (-not $code) { Fail "cannot change $path" }
+            Save-Text $path $code
+        }
+        $made = @{}
+        foreach ($file in @(Get-Names $fresh)) {
+            $path = Join-Path $fresh $file
+            # Herdr has written the copy's name into it.
+            $text = Read-Text $path
+            $now = $text.Replace("$name-herdr-files-new", "$name-herdr-files")
+            if ($now -cne $text) { Save-Text $path $now }
+            $made[$file] = Get-Digest $path
+        }
+        Add-Ours $from $parts $fresh
+        if (Test-Path -LiteralPath $copy) {
+            $old = Get-Note $copy
+            $changed = $false
+            if ($old -and $old.made) {
+                foreach ($file in $old.made.PSObject.Properties) {
+                    $path = Join-Path $copy $file.Name
+                    if (-not (Test-Path -LiteralPath $path) -or (Get-Digest $path) -cne $file.Value) { $changed = $true }
+                }
+                if ($changed) {
+                    Write-Host "You changed $copy, so it stays as it is. For a new one, uninstall and install again."
+                    Add-Ours $from $parts $copy
+                    Put-Note $copy (Get-Lengths $source) $old.made
+                }
+            } else {
+                # Made before there were notes, or not finished: it can't be told whether somebody changed it.
+                $same = $true
+                foreach ($file in $made.Keys) {
+                    $path = Join-Path $copy $file
+                    if ($file -cne "mod.json" -and (-not (Test-Path -LiteralPath $path) -or (Read-Text $path).Replace("`r`n", "`n") -cne (Read-Text (Join-Path $fresh $file)).Replace("`r`n", "`n"))) { $same = $false }
+                }
+                if (-not $same) { Write-Host "Made $copy anew. The one before is in $(Back-Up $copy)" }
+            }
+            if (-not $changed) {
+                # What the others import first, and the note last: without it a run cut short here is not taken for somebody's change.
+                Remove-Item -LiteralPath (Join-Path $copy $note) -Force -ErrorAction SilentlyContinue
+                $names = @(Get-Names $fresh)
+                foreach ($file in @($names | Where-Object { -not $made.ContainsKey($_) }) + @($names | Where-Object { $made.ContainsKey($_) -and $_ -cne "main.js" }) + @("main.js")) {
+                    Put-File (Join-Path $copy $file) ([IO.File]::ReadAllBytes((Join-Path $fresh $file)))
+                }
+                foreach ($file in @(Get-Names $copy)) { if ($names -cnotcontains $file) { Remove-Item -LiteralPath (Join-Path $copy $file) -Force } }
+                Put-Note $copy (Get-Lengths $source) $made
+            }
+            Remove-Item -LiteralPath $fresh -Recurse -Force
+        } else {
+            Put-Note $fresh (Get-Lengths $source) $made
+            # Herdr may be reading it just now.
+            for ($i = 0; ; $i++) {
+                try { [IO.Directory]::Move($fresh, $copy); break }
+                catch { if ($i -ge 30) { throw }; Start-Sleep -Milliseconds 100 }
+            }
+        }
+    }
+    $check = Herdr @("check", $copy)
+    if (-not $check.Ok) { Write-Host "The copy of $name does not load. $($check.Error)" }
+    $check.Ok
+}
+
+# The layout's text with $to for the block that shows the list of spaces, which is also what the sidebar shows if not told.
+# Its other parts stay Herdr's own.
+function Set-Spaces($text, $to) {
+    $open = New-Object Collections.Stack
+    $objects = New-Object Collections.ArrayList
+    foreach ($token in [regex]::Matches($text, '"(?:[^"\\]|\\.)*"|[{}]')) {
+        if ($token.Value -ceq "{") { $open.Push($token.Index) }
+        elseif ($token.Value -ceq "}" -and $open.Count) { [void]$objects.Add(@($open.Pop(), $token.Index)) }
+    }
+    $uses = @([regex]::Matches($text, '("mod"\s*:\s*)"sheet-side(?:-herdr-files)?"'))
+    [array]::Reverse($uses)
+    $before = $text
+    foreach ($use in $uses) {
+        # Inner objects end first.
+        $object = $objects | Where-Object { $_[0] -lt $use.Index -and $_[1] -gt $use.Index } | Select-Object -First 1
+        if (-not $object) { continue }
+        $part = ($before.Substring($object[0], $object[1] - $object[0] + 1) | ConvertFrom-Json).props.part
+        if ($part -and $part -cne "spaces") { continue }
+        $text = $text.Substring(0, $use.Index) + $use.Groups[1].Value + "`"$to`"" + $text.Substring($use.Index + $use.Length)
+    }
+    $text
 }
 
 # A commit as people know it.
@@ -104,28 +248,18 @@ function Install-Files($from, $version) {
     $versionFile = Join-Path $mods "file-transfer\version"
     $old = if (Test-Path -LiteralPath $versionFile) { (Read-Text $versionFile).Trim() } else { "" }
     if ($Update -and $version) {
-        if ($old -ceq $version) {
+        if ($old -cne $version) { Write-Host "Updating from $(Short $old) to $(Short $version)..." }
+        elseif (Test-Stale) { Write-Host "Herdr's tab bar or sidebar has changed. Making the copies of them anew..." }
+        else {
             Write-Host "No update: you already have the newest version ($(Short $version))."
             return
         }
-        Write-Host "Updating from $(Short $old) to $(Short $version)..."
     }
     $layout = Get-Layout
     $new = if ($layout.EndsWith("-herdr-files")) { $layout } else { "$layout-herdr-files" }
-    $barFile = Join-Path $mods "$bar\main.js"
     $layoutFile = Join-Path $layouts "$new.json"
-    # Only ever change copies this script made.
-    if ((Test-Path -LiteralPath (Join-Path $mods $bar)) -and -not (Has-Text $barFile 'mod: "file-transfer"')) {
-        Fail "$(Join-Path $mods $bar) exists but is not from this installer (or a run was interrupted). Rename or delete it, then run this again"
-    }
-    $menuFile = Join-Path $mods "$side\menus.js"
-    $spacesFile = Join-Path $mods "$side\spaces.js"
-    if ((Test-Path -LiteralPath (Join-Path $mods $side)) -and -not ((Has-Text $menuFile "space-menu.js") -and (Has-Text $spacesFile "height: 400"))) {
-        Fail "$(Join-Path $mods $side) exists but is not from this installer (or a run was interrupted). Rename or delete it, then run this again"
-    }
-    if ((Test-Path -LiteralPath $layoutFile) -and -not (Has-Text $layoutFile '"file-transfer-menu"')) {
-        Fail "$layoutFile exists but is not from this installer (or a run was interrupted). Rename or delete it, then run this again"
-    }
+    # Not finished, or not from here.
+    if ((Test-Path -LiteralPath $layoutFile) -and -not (Has-Text $layoutFile '"file-transfer-menu"')) { [void](Back-Up $layoutFile) }
 
     # Written again at the end, so that a run cut short is not taken for a finished one.
     if ($old) { Remove-Item -LiteralPath $versionFile -Force }
@@ -137,68 +271,11 @@ function Install-Files($from, $version) {
         if (-not $check.Ok) { Fail "$name does not load: $($check.Error)" }
     }
 
-    # Checked before copying: a copy that cannot get the buttons is of no use.
-    $button = $true
-    if (-not (Test-Path -LiteralPath $barFile)) {
-        if (Add-Button (Join-Path $mods "sheet-tabs\main.js") $from "tab-bar", "disk-button", "agents-button", "updates-button") {
-            $r = Herdr @("do", "mod.clone", "--name", "sheet-tabs", "--as", $bar)
-            if (-not $r.Ok) { Fail "cannot copy Herdr's tab bar: $($r.Output) $($r.Error)" }
-            Wait-File $barFile
-            Copy-ButtonFiles $from
-            $code = Add-Button $barFile $from "tab-bar", "disk-button", "agents-button", "updates-button"
-            if (-not $code) { Fail "cannot add the buttons; delete $(Join-Path $mods $bar), then run this again" }
-            Save-Text $barFile $code
-        } else {
-            $button = $false
-            Write-Host "This Herdr version's tab bar is different, so there are no Transfer, Disk, Agents and Updates buttons. Use the right-click menu or the command palette."
-        }
-    } else {
-        # Copies made before the window could be resized give it a fixed size.
-        $code = Read-Text $barFile
-        $now = $code.Replace('mod: "file-transfer", kind: "window", width: 560, height: 560 }', 'mod: "file-transfer", kind: "window" }')
-        if ($now -cne $code) { Save-Text $barFile $now }
-        Copy-ButtonFiles $from
-        # Copies made before there was a Disk button.
-        if (-not $now.Contains("disk-button.js")) {
-            $now = Add-Button $barFile $from "disk-button"
-            if ($now) { Save-Text $barFile $now }
-            else { Write-Host "Your copy of the tab bar was changed, so there is no Disk button. To get it, uninstall and install again." }
-        }
-        # And before there was an Agents button.
-        if (-not (Has-Text $barFile "agents-button.js")) {
-            $now = Add-Button $barFile $from "agents-button"
-            if ($now) { Save-Text $barFile $now }
-            else { Write-Host "Your copy of the tab bar was changed, so there is no Agents button. To get it, uninstall and install again." }
-        }
-        # And before the Updates button was here instead of in the Transfer window.
-        if (-not (Has-Text $barFile "updates-button.js")) {
-            $now = Add-Button $barFile $from "updates-button"
-            if ($now) { Save-Text $barFile $now }
-            else { Write-Host "Your copy of the tab bar was changed, so there is no Updates button. To get it, uninstall and install again." }
-        }
-    }
-
+    $button = Make-Copy "sheet-tabs" $from
+    if (-not $button) { Write-Host "So Herdr's own tab bar is used, without the Transfer, Disk, Agents and Updates buttons. Use the right-click menu or the command palette." }
     # The sidebar's list of spaces, with a few more items in its right-click menu.
-    $spaceMenu = $true
-    if (Test-Path -LiteralPath (Join-Path $mods $side)) { Copy-MenuFiles $from }
-    elseif ((Add-Button (Join-Path $mods "sheet-side\menus.js") $from "space-menu") -and (Add-Button (Join-Path $mods "sheet-side\spaces.js") $from "space-menu-size")) {
-        $r = Herdr @("do", "mod.clone", "--name", "sheet-side", "--as", $side)
-        if (-not $r.Ok) { Fail "cannot copy Herdr's sidebar: $($r.Output) $($r.Error)" }
-        Wait-File (Join-Path $mods "$side\mod.json")
-        Copy-MenuFiles $from
-        $menuCode = Add-Button $menuFile $from "space-menu"
-        $spacesCode = Add-Button $spacesFile $from "space-menu-size"
-        if (-not $menuCode -or -not $spacesCode) { Fail "cannot change the menu of the spaces; delete $(Join-Path $mods $side), then run this again" }
-        Save-Text $menuFile $menuCode
-        Save-Text $spacesFile $spacesCode
-    } else {
-        $spaceMenu = $false
-        Write-Host "This Herdr version's sidebar is different, so the right-click menu of a space stays as it is."
-    }
-    if ($spaceMenu -and -not (Herdr @("check", (Join-Path $mods $side))).Ok) {
-        $spaceMenu = $false
-        Write-Host "The copy of the sidebar does not load, so Herdr's own is used."
-    }
+    $spaceMenu = Make-Copy "sheet-side" $from
+    if (-not $spaceMenu) { Write-Host "So the right-click menu of a space stays as it is." }
 
     if (-not (Test-Path -LiteralPath $layoutFile)) {
         $r = Herdr @("do", "layout.clone", (ConvertTo-Json -Compress @{ name = $layout; as = $new }))
@@ -211,10 +288,7 @@ function Install-Files($from, $version) {
     $uses = '("mod"\s*:\s*)"(sheet-tabs|sheet-tabs-herdr-files)"'
     $found = $text -cmatch $uses
     $text = $text -creplace $uses, ('${1}"' + $(if ($button) { $bar } else { "sheet-tabs" }) + '"')
-    # Only the list of spaces: the sidebar's other parts stay Herdr's own.
-    $sideNow = '"' + $(if ($spaceMenu) { $side } else { "sheet-side" }) + '"'
-    $text = $text -creplace '("mod"\s*:\s*)"sheet-side(?:-herdr-files)?"(\s*,\s*"props"\s*:\s*\{\s*"part"\s*:\s*"spaces")', ('${1}' + $sideNow + '${2}')
-    $text = $text -creplace '("props"\s*:\s*\{\s*"part"\s*:\s*"spaces"\s*\}\s*,\s*"mod"\s*:\s*)"sheet-side(?:-herdr-files)?"', ('${1}' + $sideNow)
+    $text = Set-Spaces $text $(if ($spaceMenu) { $side } else { "sheet-side" })
     $menu = '("terminal_menu"\s*:\s*)("(?:[^"\\]|\\.)*"|null)'
     if ($text -cmatch $menu) { $text = $text -creplace $menu, '${1}"file-transfer-menu"' }
     else { $text = ([regex]'\{').Replace($text, "{`n  `"terminal_menu`": `"file-transfer-menu`",", 1) }
@@ -223,15 +297,15 @@ function Install-Files($from, $version) {
     Save-Text $layoutFile $text
     if (-not $found) { Write-Host "Your layout does not use Herdr's standard tab bar, so there is no button. Use the right-click menu or the command palette." }
 
-    if ($button) {
-        $check = Herdr @("check", (Join-Path $mods $bar))
-        if (-not $check.Ok) { Fail "the tab bar copy does not load; switch back to layout $layout in Settings. $($check.Error)" }
-    }
     # Not when it is on already: that would close open windows, such as the Updates window.
     if ($layout -cne $new) {
         $r = Switch-To $new
         if (-not $r.Ok) { Fail "cannot switch to layout $new; pick it in Settings" }
     }
+    # For updates from the same place.
+    $sourceFile = Join-Path $mods "file-transfer\source"
+    if ($version -and "$repo $ref" -cne "8link/herdr-files main") { [IO.File]::WriteAllText($sourceFile, "$repo $ref`n", $utf8) }
+    elseif (Test-Path -LiteralPath $sourceFile) { Remove-Item -LiteralPath $sourceFile -Force }
     if ($version) { [IO.File]::WriteAllText($versionFile, "$version`n", $utf8) }
     if ($Update) { Write-Host "Updated to $(Short $version)."; return }
     Write-Host "Done. Layout `"$new`" is on. Click a terminal, then Transfer or Disk."
@@ -257,8 +331,11 @@ function Uninstall-Files {
             }
         }
     }
-    if (Has-Text (Join-Path $mods "$bar\main.js") 'mod: "file-transfer"') { Remove-Item -LiteralPath (Join-Path $mods $bar) -Recurse -Force }
-    if (Has-Text (Join-Path $mods "$side\menus.js") "space-menu.js") { Remove-Item -LiteralPath (Join-Path $mods $side) -Recurse -Force }
+    foreach ($name in $bar, $side) {
+        $copy = Join-Path $mods $name
+        if (Test-Path -LiteralPath "$copy-new") { Remove-Item -LiteralPath "$copy-new" -Recurse -Force }
+        if ((Test-Path -LiteralPath (Join-Path $copy $note)) -or (Has-Text (Join-Path $copy "main.js") 'mod: "file-transfer"') -or (Has-Text (Join-Path $copy "menus.js") "space-menu.js")) { Remove-Item -LiteralPath $copy -Recurse -Force }
+    }
     foreach ($name in "file-transfer", "file-transfer-menu", "herdr-files-disk", "herdr-files-update", "herdr-files-agents") {
         $folder = Join-Path $mods $name
         if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
@@ -281,6 +358,10 @@ $mods = Join-Path $root "mods"
 $layouts = Join-Path $root "layouts"
 if (-not (Test-Path -LiteralPath $mods)) { Fail "no Herdr app folder at $root. Open Herdr once, then run this again" }
 
+# One installer at a time: two would write the same files. Windows deletes it when this ends in any way.
+try { $lock = New-Object IO.FileStream (Join-Path $root "herdr-files.lock"), ([IO.FileMode]::OpenOrCreate), ([IO.FileAccess]::ReadWrite), ([IO.FileShare]::None), 1, ([IO.FileOptions]::DeleteOnClose) }
+catch { Fail "another installer is running, or $root cannot be written to" }
+try {
 if ($Uninstall) { Uninstall-Files; return }
 if ($Here -and (Test-Path -LiteralPath (Join-Path $Here "mods\file-transfer\main.js"))) { Install-Files $Here ""; return }
 
@@ -305,4 +386,5 @@ try {
 } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
+} finally { $lock.Dispose() }
 } -Uninstall $Uninstall.IsPresent -Update $Update.IsPresent -Here $PSScriptRoot

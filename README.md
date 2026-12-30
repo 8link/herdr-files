@@ -73,7 +73,8 @@ Preview: the file opens on your computer. If there is no such file, a small wind
 - If the path is a folder, the files window opens there.
 - A web address, such as `http://192.168.1.20:8080`, opens in the browser on your computer. `localhost` there means your computer, not the server.
 - Programs that take the whole screen, such as Grok and Claude Code in full screen, select text themselves and copy it at once. There the menu
-  looks at the clipboard when it opens, and offers Preview if that text is on the screen. The text is not kept or sent anywhere.
+  looks at the clipboard when it opens, and offers Preview if all of that text is on the screen. The text is not kept or sent anywhere.
+  A link that shows only its name has no Preview, as its address can't be checked: click it in the program itself.
   If a program doesn't copy what you select, hold Shift while selecting.
 
 ### Right-click menu of a space
@@ -116,7 +117,8 @@ The button next to Transfer shows how much is free on the disk of your workspace
 
 - **Herdr** and **herdr-core** are updated by Herdr itself, as in its **Settings → Updates**. The buttons here do the same.
 - **herdr-files**: the window lists what changed since your version. **Update** shows the command it will run and then what the installer says.
-  It waits while files are being copied or a file in the AI agents window is not saved.
+  It waits while files are being copied or a file in the AI agents window is not saved, and these wait while it runs.
+- After an update of Herdr there may be a dot at herdr-files too: Herdr has a newer tab bar or sidebar than the copies in use, and **Update** makes them anew.
 - At every start of Herdr, and then every hour, it asks GitHub for the list of versions. If Herdr's own updates are set to **Off**, it asks only when you press **Check now**.
 
 ### Files on this computer
@@ -237,7 +239,7 @@ To undo the Codex setting: `codex features enable daemon_auto_start`.
 In the last case `scp` runs inside the distribution, so the SSH key and `~/.ssh/config` have to be there, not only in Windows.
 
 **Tested:** the window, both installers and both directions with Herdr 0.1.21 on Linux (`install.ps1` with PowerShell 7).
-Native Windows, Windows' WSL mode and macOS are written for but have not been tried on real machines yet. Please open an issue if something is off.
+On native Windows the installer, updates and windows were tried on a GitHub Actions machine. Windows' WSL mode and macOS are written for but have not been tried yet. Please open an issue if something is off.
 
 ## What the installer changes
 
@@ -254,14 +256,19 @@ Everything is in Herdr's own folder, `~/.config/herdr-app` (on Windows too):
 
 Your own layout is not changed; switch back to it in Settings at any time.
 
-The copied tab bar, sidebar, menu and layout don't follow Herdr's updates. To rebuild them, uninstall and install again.
-If a new Herdr version has a different tab bar or sidebar, the installer says so and leaves out the buttons or the menu items; the right-click menu and the command palette still work.
+Herdr doesn't update the copied tab bar and sidebar. After an update of Herdr, **Update** in the Updates window or the installer makes them anew.
+
+- If you changed such a copy yourself, it stays as it is, and the installer says so. For a new one, uninstall and install again.
+- A copy made before the installer kept notes about it is saved in `~/.config/herdr-app/herdr-files-backup` first, if it differs.
+- If our buttons don't fit into a new Herdr's tab bar or sidebar, the copy of the one before stays. Without one, Herdr's own is used; the right-click menu and the command palette still work.
+- An installation that was cut short is completed by running the installer again. Only one can run at a time.
+- The copied menu and layout don't follow Herdr's updates. To make the layout anew, uninstall and install again.
 
 For only the window and the command palette entry, copy `mods/file-transfer` into Herdr's `mods` folder and skip the installer.
 
 ## Uninstall
 
-With the app open. This switches back to your own layout and removes the eight items above.
+With the app open. This switches back to your own layout and removes the eight items above. The backup folder stays.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/8link/herdr-files/main/install.sh | sh -s -- --uninstall
@@ -298,6 +305,7 @@ other odd characters in file names are safe.
 
 From a checkout, `sh install.sh` or `.\install.ps1` installs the files beside it. To install a branch, tag or commit from GitHub,
 set `HERDR_FILES_REF`; to install from a fork, set `HERDR_FILES_REPO` to `owner/name`.
+The Updates window then gets updates from there too.
 
 ## License
 

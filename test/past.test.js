@@ -16,7 +16,9 @@ test("goes back and forward as a browser does, and up when there is nothing to g
   // Another folder ends the way forward.
   step("back"); go("/z");
   assert.equal(target(past, "forward", "/"), null);
-  // A folder that is gone is skipped by the next press.
+  // The connection may have failed: there is another try. After that the folder is skipped.
+  stepped(past, "back", at, null);
+  assert.equal(target(past, "back", "/"), "/a/b");
   stepped(past, "back", at, null);
   assert.equal(target(past, "back", "/"), "/a");
   for (let i = 0; i < 300; i++) go(`/${i}`);

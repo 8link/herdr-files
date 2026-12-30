@@ -30,9 +30,16 @@ test("takes copied text only if it is on the screen", () => {
   same("http://192.168.1.2:8088/pro\r\nba/\r\n", "http://192.168.1.2:8088/pro\nba/");
   same("`src/a.js`");
   same("src/a.js");
-  same("[the docs](https://a.pl/x)");
   for (const other of ["src/b.js", "https://a.pl/x", "a", "", undefined, "Look: ".repeat(1000)]) same(other, "");
   assert.equal(copiedText("src/a.js", []), "");
+  // Only the text of a link is there: the address may be an old one.
+  same("[the docs](https://a.pl/x)", "");
+  same("the docs https://a.pl/x", "");
+  // Two rows are one word only where the first is full.
+  const rows = [row("  open src/"), row("  report.txt and much more after it, up to the end"), row("  see /srv/very/long/folder/that/goes/on/and/on/to-"), row("  morrow.txt")];
+  assert.equal(copiedText("src/report.txt", rows), "");
+  assert.equal(copiedText("open src/\nreport.txt", rows), "open src/\nreport.txt");
+  assert.equal(copiedText("/srv/very/long/folder/that/goes/on/and/on/to-morrow.txt", rows), "/srv/very/long/folder/that/goes/on/and/on/to-morrow.txt");
 });
 
 test("finds the web address in what programs print", () => {
@@ -64,8 +71,8 @@ test("finds the path in what programs print", () => {
 const exec = (cmd, args) => new Promise((resolve, reject) => execFile(cmd, args, (e, stdout, stderr) => (e && typeof e.code !== "number" ? reject(e) : resolve({ code: e?.code ?? 0, stdout, stderr }))));
 const pwsh = await exec("pwsh", ["-v"]).then(() => true, () => false);
 for (const windows of [false, true])
-  test(`takes the first path that is there${windows ? " (PowerShell)" : ""}`, { skip: windows && !pwsh }, async () => {
-    const dir = fs.mkdtempSync(join(os.tmpdir(), "hf-find-"));
+  test(`takes the first path that is there${windows ? " (PowerShell)" : ""}`, { skip: windows ? !pwsh : process.platform === "win32" }, async () => {
+    const dir = fs.realpathSync.native(fs.mkdtempSync(join(os.tmpdir(), "hf-find-")));
     try {
       fs.mkdirSync(join(dir, "sub"));
       const file = join(dir, "it's ż $x.md");

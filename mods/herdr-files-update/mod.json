@@ -1,7 +1,7 @@
 {
   "place": "none",
   "title": "Updates",
-  "overlay": { "kind": "window" },
+  "overlay": { "kind": "window", "key": "herdr-files-update" },
   "palette": [
     { "title": "Updates: Herdr, herdr-core and herdr-files", "command": "mod.open", "args": { "name": "herdr-files-update" }, "words": "update upgrade new version check herdr-files transfer disk", "group": "Files" }
   ]
