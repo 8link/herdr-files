@@ -7,7 +7,7 @@ import { h_flex } from "gpui-base";
 import { run, props, layout, spaces, panes, focused, shared, setShared, openOverlay, closeOverlay, settings, theme } from "herdr";
 
 /** The windows that can be docked. In the panel each has its own name as its id. */
-export const TOOLS = ["file-transfer", "herdr-files-disk", "herdr-files-agents"];
+export const TOOLS = ["file-transfer", "herdr-files-disk", "herdr-files-agents", "herdr-files-drawer"];
 /** Below this width a window has little room beside its list. */
 export const NARROW = 480;
 /** Below this one the buttons of its top row have no text. */

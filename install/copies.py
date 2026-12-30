@@ -140,7 +140,7 @@ def layout(path, bar, side):
     if '"file-transfer-menu"' not in read(path): back_up(os.path.dirname(os.path.dirname(os.path.abspath(path))), path)
     found = 0
     # Those that can be docked, beside Herdr's Files and Changes in the right panel.
-    tools = [{"id": name, "type": "block", "content": {"mod": name, "props": {"docked": True}}} for name in ("file-transfer", "herdr-files-disk", "herdr-files-agents")]
+    tools = [{"id": name, "type": "block", "content": {"mod": name, "props": {"docked": True}}} for name in ("file-transfer", "herdr-files-disk", "herdr-files-agents", "herdr-files-drawer")]
 
     def walk(node):
         nonlocal found

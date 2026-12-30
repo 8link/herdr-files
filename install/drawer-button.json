@@ -1,0 +1,18 @@
+[
+  {
+    "old": "import { watchAgents, agentsButton, AGENTS_WIDTH } from \"./agents-button.js\";\n",
+    "new": "import { watchAgents, agentsButton, AGENTS_WIDTH } from \"./agents-button.js\";\nimport { drawerButton, DRAWER_WIDTH } from \"./drawer-button.js\";\n"
+  },
+  {
+    "old": "const panelWidths = UPDATES_WIDTH + ",
+    "new": "const panelWidths = DRAWER_WIDTH + UPDATES_WIDTH + "
+  },
+  {
+    "old": "\"changes\").length * 32 + 128;",
+    "new": "\"changes\").length * 32 + 160;"
+  },
+  {
+    "old": "        .when(panelIcons, el => el.child(updatesButton(this.newer, panelLabels)))\n",
+    "new": "        .when(panelIcons, el => el.child(drawerButton(panelLabels, tool)))\n        .when(panelIcons, el => el.child(updatesButton(this.newer, panelLabels)))\n"
+  }
+]

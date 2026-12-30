@@ -1,7 +1,7 @@
 {
   "sheet-tabs": {
-    "change": { "main.js": ["tab-bar", "disk-button", "agents-button", "updates-button"] },
-    "add": ["herdr-files-dock/dock.js", "herdr-files-disk/disk.js", "herdr-files-disk/disk-button.js", "herdr-files-disk/workspace.js", "herdr-files-agents/agents.js", "herdr-files-agents/agents-button.js", "herdr-files-update/versions.js", "herdr-files-update/updates-button.js"]
+    "change": { "main.js": ["tab-bar", "disk-button", "agents-button", "updates-button", "drawer-button"] },
+    "add": ["herdr-files-dock/dock.js", "herdr-files-disk/disk.js", "herdr-files-disk/disk-button.js", "herdr-files-disk/workspace.js", "herdr-files-agents/agents.js", "herdr-files-agents/agents-button.js", "herdr-files-update/versions.js", "herdr-files-update/updates-button.js", "herdr-files-drawer/drawer-button.js"]
   },
   "sheet-side": {
     "change": { "menus.js": ["space-menu"], "spaces.js": ["space-menu-size"] },

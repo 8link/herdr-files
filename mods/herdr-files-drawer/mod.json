@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Drawer",
+  "overlay": { "kind": "window" },
+  "palette": [
+    { "title": "Drawer: notes and prompts", "command": "mod.open", "args": { "name": "herdr-files-drawer" }, "words": "notes prompts snippets library insert send memo todo", "group": "Drawer" }
+  ]
+}

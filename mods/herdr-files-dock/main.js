@@ -1,4 +1,4 @@
-// The right-click menu of the Transfer, Disk and Agents buttons: opens the window in the other place this once.
+// The right-click menu of the Transfer, Disk, Agents and Drawer buttons: opens the window in the other place this once.
 // Props: { tool: the window's mod }.
 
 import { View, svg } from "gpui-kit";

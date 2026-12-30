@@ -14,10 +14,11 @@ The window opens in the terminal's folder. For a terminal on your own computer i
 - View images, Markdown and text in a window of their own, with a double-click.
 - Preview a remote file in your own apps, also straight from a path in the terminal.
 - See which AI agents are on the server, edit the instructions they start with, look at their skills, hooks and used limits, and connect them to each other.
+- Keep notes for each space, and prompts you use often, and put them into any terminal or agent.
 - Rename and delete files and folders, make new folders, or copy paths.
 - Type or paste a path to go straight to a folder or file.
 - Sort by name, date or size.
-- Keep Transfer, Disk or Agents as a floating window, or dock it on the right, beside Herdr's Files and Changes.
+- Keep Transfer, Disk, Agents or Drawer as a floating window, or dock it on the right, beside Herdr's Files and Changes.
 
 ## Install
 
@@ -62,7 +63,7 @@ are replaced, others stay. The sorting and window size are remembered.
 
 ![Transfer docked in Herdr's right panel](docs/docked.png)
 
-Transfer, Disk space and AI agents open as floating windows. **Dock** at the top moves the window into Herdr's right panel, **Float** takes it out again.
+Transfer, Disk space, AI agents and Drawer open as floating windows. **Dock** at the top moves the window into Herdr's right panel, **Float** takes it out again.
 A double-click on the window's top row does the same. Folder and selection stay. Each window remembers where you want it.
 
 - The button of a docked window in the tab bar shows and hides it, as with **Files**. The panel shows one thing at a time; drag its edge for more room.
@@ -95,8 +96,8 @@ Preview: the file opens on your computer. If there is no such file, a small wind
 
 ![The right-click menu of a space](docs/space-menu.png)
 
-Right-click a space in the sidebar's **Spaces** list for **Transfer files…** (**Browse files…** on your own computer), **Disk space** and
-**AI agents**. They are about the space you click, which need not be the one shown.
+Right-click a space in the sidebar's **Spaces** list for **Transfer files…** (**Browse files…** on your own computer), **Disk space**,
+**AI agents** and **Notes**. They are about the space you click, which need not be the one shown.
 
 ### Right-click menu in the window
 
@@ -230,6 +231,34 @@ instructions when they start, so this holds for those you start afterwards. The 
 **Remove instructions** takes the text out again. Uninstalling herdr-files does not, so press it first.
 To undo the Codex setting: `codex features enable daemon_auto_start`.
 
+### Drawer: notes and prompts
+
+![The Drawer with a prompt open](docs/drawer.png)
+
+**Drawer** in the tab bar keeps two things, each in its own tab: **Notes** and **Prompts**. Everything is saved while you type.
+
+**Notes** belong to a space. The list shows those of the space you are in; click its name to see another space's, or all. Notes of a closed space stay
+there too, and **Move to…** below an open note takes it to the space you are in.
+
+**Prompts** are for all spaces. Write `{{file}}`, or any other name in double braces, where something changes each time: you are asked for it before the
+prompt is used. `{{folder}}`, `{{branch}}`, `{{space}}`, `{{machine}}` and `{{date}}` are filled in for you, and you can still change them.
+
+To use a note or a prompt, choose the terminal below it. At first that is the one you were in.
+
+| Button | What it does |
+| --- | --- |
+| **Insert** | Puts the text at the cursor, without Enter, so you can add to it. |
+| **Send** | Puts it in and presses Enter (also Ctrl+Enter, Cmd+Enter on macOS). Only to an AI agent. If you have an unfinished message there, it waits until you send or clear it, a minute at most. |
+| **Copy** | Copies it. |
+
+- In a plain terminal every line could run as a command. So there is no **Send**, and a text of several lines is only copied: paste it yourself.
+- **Insert** uses the clipboard for a moment and then puts your text back there. A copied picture is lost.
+- The pin keeps an item at the top. A deleted one can be restored from **Deleted** below the list; the last 50 are kept.
+- If the same item was changed in two windows at once, both versions stay.
+
+Both are on your own computer, also for spaces on a server: `notes.json` and `prompts.json` in `~/.config/herdr-app/data/herdr-files-drawer`, up to 1 MB each.
+They are plain text, so don't keep passwords there. An agent sees only what you insert or send. Uninstalling keeps them.
+
 ## What you need
 
 - The remote machine added to Herdr over SSH (`hc machine ls` lists it), not with `--via`.
@@ -263,9 +292,10 @@ Everything is in Herdr's own folder, `~/.config/herdr-app` (on Windows too):
 - `mods/herdr-files-disk`: the disk space window.
 - `mods/herdr-files-update`: the Updates window.
 - `mods/herdr-files-agents`: the AI agents window.
+- `mods/herdr-files-drawer`: the Drawer window.
 - `mods/herdr-files-dock`: what docks the windows, and the right-click menu of their buttons.
 - `mods/file-transfer-menu`: the terminal's right-click menu with file transfer and Preview added.
-- `mods/sheet-tabs-herdr-files`: a copy of Herdr's tab bar with the Transfer, Disk, Agents and Updates buttons.
+- `mods/sheet-tabs-herdr-files`: a copy of Herdr's tab bar with the Transfer, Disk, Agents, Drawer and Updates buttons.
 - `mods/sheet-side-herdr-files`: a copy of Herdr's sidebar with more items in the menu of a space. Only the **Spaces** list uses it.
 - `layouts/<your layout>-herdr-files.json`: a copy of your layout that uses these, with our windows in its right panel. It is switched on.
 
@@ -283,7 +313,7 @@ For only the window and the command palette entry, copy `mods/file-transfer` and
 
 ## Uninstall
 
-With the app open. This switches back to your own layout and removes the nine items above. The backup folder stays.
+With the app open. This switches back to your own layout and removes the ten items above. The backup folder and your notes and prompts stay.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/8link/herdr-files/main/install.sh | sh -s -- --uninstall

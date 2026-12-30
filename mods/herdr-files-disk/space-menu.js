@@ -18,6 +18,7 @@ export function spaceTools(id) {
     ...(place.terminal ? [item(place.on ? "Transfer files…" : "Browse files…", "file-transfer/transfer", "file-transfer", { terminal: place.terminal, folder: place.folder })] : []),
     item("Disk space", "herdr-files-disk/disk", "herdr-files-disk", { space: id }),
     item("AI agents", "herdr-files-agents/agents", "herdr-files-agents", { machine: place.on, folder: place.folder }),
+    item("Notes", "herdr-files-drawer/drawer", "herdr-files-drawer", { space: id }),
   ];
   items[0].separated = true;
   return items;

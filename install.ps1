@@ -256,7 +256,7 @@ function Add-Docked($text) {
                 $from, $to = $done.List
                 $children = $text.Substring($from + 1, $to - $from - 1)
                 $there = @(("[" + $children + "]") | ConvertFrom-Json | ForEach-Object { $_ } | ForEach-Object { $_.id })
-                $more = @("file-transfer", "herdr-files-disk", "herdr-files-agents" | Where-Object { $there -cnotcontains $_ } | ForEach-Object { "{ `"id`": `"$_`", `"type`": `"block`", `"content`": { `"mod`": `"$_`", `"props`": { `"docked`": true } } }" })
+                $more = @("file-transfer", "herdr-files-disk", "herdr-files-agents", "herdr-files-drawer" | Where-Object { $there -cnotcontains $_ } | ForEach-Object { "{ `"id`": `"$_`", `"type`": `"block`", `"content`": { `"mod`": `"$_`", `"props`": { `"docked`": true } } }" })
                 if (-not $more.Count) { return $text }
                 return $text.Substring(0, $from + 1) + $children.TrimEnd() + $(if ($children.Trim()) { ", " }) + ($more -join ", ") + $text.Substring($to)
             }
@@ -296,7 +296,7 @@ function Install-Files($from, $version) {
 
     # Written again at the end, so that a run cut short is not taken for a finished one.
     if ($old) { Remove-Item -LiteralPath $versionFile -Force }
-    foreach ($name in "herdr-files-dock", "file-transfer", "file-transfer-menu", "herdr-files-disk", "herdr-files-update", "herdr-files-agents") {
+    foreach ($name in "herdr-files-dock", "file-transfer", "file-transfer-menu", "herdr-files-disk", "herdr-files-update", "herdr-files-agents", "herdr-files-drawer") {
         $to = Join-Path $mods $name
         New-Item -ItemType Directory -Force $to | Out-Null
         # First: the others use it.
@@ -307,7 +307,7 @@ function Install-Files($from, $version) {
     }
 
     $button = Make-Copy "sheet-tabs" $from
-    if (-not $button) { Write-Host "So Herdr's own tab bar is used, without the Transfer, Disk, Agents and Updates buttons. Use the right-click menu or the command palette." }
+    if (-not $button) { Write-Host "So Herdr's own tab bar is used, without the Transfer, Disk, Agents, Drawer and Updates buttons. Use the right-click menu or the command palette." }
     # The sidebar's list of spaces, with a few more items in its right-click menu.
     $spaceMenu = Make-Copy "sheet-side" $from
     if (-not $spaceMenu) { Write-Host "So the right-click menu of a space stays as it is." }
@@ -362,7 +362,7 @@ function Uninstall-Files {
         Get-ChildItem -LiteralPath $layouts -Filter "*-herdr-files.json" -File | Where-Object { Has-Text $_.FullName '"file-transfer-menu"' } | Remove-Item -Force
         # A layout of your own that uses the mods would break without them.
         foreach ($file in Get-ChildItem -LiteralPath $layouts -Filter "*.json" -File) {
-            if ((Read-Text $file.FullName) -cmatch '"(file-transfer|file-transfer-menu|herdr-files-dock|herdr-files-disk|herdr-files-update|herdr-files-agents|sheet-tabs-herdr-files|sheet-side-herdr-files)"') {
+            if ((Read-Text $file.FullName) -cmatch '"(file-transfer|file-transfer-menu|herdr-files-dock|herdr-files-disk|herdr-files-update|herdr-files-agents|herdr-files-drawer|sheet-tabs-herdr-files|sheet-side-herdr-files)"') {
                 Fail "$($file.FullName) uses these mods, so they were kept. Change it, then run this again"
             }
         }
@@ -372,7 +372,7 @@ function Uninstall-Files {
         if (Test-Path -LiteralPath "$copy-new") { Remove-Item -LiteralPath "$copy-new" -Recurse -Force }
         if ((Test-Path -LiteralPath (Join-Path $copy $note)) -or (Has-Text (Join-Path $copy "main.js") 'mod: "file-transfer"') -or (Has-Text (Join-Path $copy "menus.js") "space-menu.js")) { Remove-Item -LiteralPath $copy -Recurse -Force }
     }
-    foreach ($name in "herdr-files-dock", "file-transfer", "file-transfer-menu", "herdr-files-disk", "herdr-files-update", "herdr-files-agents") {
+    foreach ($name in "herdr-files-dock", "file-transfer", "file-transfer-menu", "herdr-files-disk", "herdr-files-update", "herdr-files-agents", "herdr-files-drawer") {
         $folder = Join-Path $mods $name
         if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
     }

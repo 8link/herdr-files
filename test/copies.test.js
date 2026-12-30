@@ -65,6 +65,6 @@ test("makes the copies of Herdr's sidebar anew, but keeps what somebody changed"
   fs.writeFileSync(layout, JSON.stringify({ children: [{ id: "panel-body", type: "stack", active: "files", children: [{ id: "files" }, { id: "herdr-files-disk", mine: 1 }] }] }));
   for (let i = 0; i < 2; i++) assert.ok(run("layout", layout, "1", "1").ok);
   const panel = JSON.parse(fs.readFileSync(layout, "utf8")).children[0].children;
-  assert.deepEqual(panel.map((b) => b.id), ["files", "herdr-files-disk", "file-transfer", "herdr-files-agents"]);
+  assert.deepEqual(panel.map((b) => b.id), ["files", "herdr-files-disk", "file-transfer", "herdr-files-agents", "herdr-files-drawer"]);
   assert.deepEqual(panel[2].content, { mod: "file-transfer", props: { docked: true } });
 });
