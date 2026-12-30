@@ -5,8 +5,9 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Editor, EditorState } from "gpui-base";
-import { props, closeOverlay, theme, settings, checking, shared, setShared, spaces, exec, appHome, readTextFile, writeTextFile } from "herdr";
+import { props, closeOverlay, theme, settings, checking, shared, setShared, spaces, exec, appHome, home, window, readTextFile, writeTextFile, pickFiles, pickFolder } from "herdr";
 import { KINDS, fileOf, newId, isBlank, titleOf, aboutOf, load, update, put, edit, twice, listed, fieldsOf, filled, typed, send } from "./drawer.js";
+import { pack, unpack, merge, told as sums, typedPath, joined, store } from "./backup.js";
 import { look, write, rename, remove, fileName, freeName, toFile, pathOf } from "./project.js";
 import { targets, targetOf, insert, projectPlace, projectHost } from "./targets.js";
 import { inPanel, stayInPanel, goesToPanel, hidePanel, panelShows, measured, ROOM, BARE, dockButton, closeButton, titleBar, patience } from "./dock.js";
@@ -42,8 +43,9 @@ export default class Drawer extends View {
     this.asked = null;        // for props.save: { kind, text, place, input, done }
     this.query = "";
     this.file = null;         // the open item: { id, item, base, name, editor, changed, dirty, isNew }
-    this.view = null;         // instead of the list or the item: "spaces", "deleted", "target", "fill"
+    this.view = null;         // instead of the list or the item: "spaces", "deleted", "target", "fill", "carry", "backup"
     this.trip = null;         // where the open note is to go: { keep, place, space, query }, while view is "carry"
+    this.backup = null;       // for "backup": { folder, file, saved, found: { items, says }, done }
     this.done = null;         // { text, go }: what `go` shows, as long as `note` is that text
     this.fill = null;         // { how, text, fields: [{ name, input }] }
     this.target = null;       // the chosen terminal's address; null: the one in use
@@ -465,6 +467,94 @@ export default class Drawer extends View {
     });
   }
 
+  // Export and import, see backup.js.
+  openBackup(cx) {
+    cx.spawn(async (cx) => {
+      if (this.busy || !(await this.save(cx))) return;
+      if (!this.backup) {
+        const folder = InputState.new({ value: home(), placeholder: "A folder on this computer" }), file = InputState.new({ placeholder: "A file made by Export" });
+        const at = this.backup = { folder, file, saved: null, found: null, done: null };
+        folder.on("submit", (_e, cx) => this.exportAll(cx));
+        file.on("submit", (_e, cx) => this.readBackup(cx));
+        file.on("change", (_e, cx) => { at.found = at.done = null; cx.notify(); });
+        const downloads = joined(home(), "Downloads");
+        // Herdr gives null for what is not there, and an error for a folder.
+        await DISK.read(downloads).catch(() => { if (folder.value() === home()) folder.set_value(downloads); });
+      }
+      Object.assign(this.backup, { saved: null, done: null });
+      Object.assign(this, { view: "backup", error: null, note: null });
+      cx.notify();
+    });
+  }
+
+  // Runs one step of it, and says what went wrong.
+  step(cx, busy, trouble, what) {
+    if (this.busy) return;
+    Object.assign(this, { busy, error: null, note: null });
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try { await what(cx); } catch (e) { this.error = `${trouble}: ${message(e)}`; }
+      this.busy = null;
+      cx.notify();
+    });
+  }
+
+  // The system's own window. Linux may have none, as in WSL: then there is an error, or null at once.
+  choose(cx, input, kind) {
+    this.step(cx, "Choosing…", "Not chosen", async () => {
+      const start = Date.now(), linux = window()?.platform === "linux", none = "there is no window to choose with here. Type or paste the path";
+      let path = null;
+      try { path = kind === "folder" ? await pickFolder({ prompt: "Export here" }) : (await pickFiles({ prompt: "Import" }))?.[0]; } catch (e) { throw linux ? new Error(none) : e; }
+      if (!path && linux && Date.now() - start < 250) throw new Error(none);
+      if (!path) return;
+      input.set_value(path);
+      if (kind === "file") await this.findBackup();
+    });
+  }
+
+  exportAll(cx) {
+    const { backup } = this;
+    backup.saved = null;
+    this.step(cx, "Exporting…", "Not exported", async () => {
+      const items = {};
+      for (const kind of KINDS) items[kind] = await load(DISK, this.path(kind));
+      if (!KINDS.some((kind) => items[kind].some((x) => !x.deleted))) throw new Error("there are no Local notes or prompts yet");
+      backup.saved = await store(DISK, typedPath(backup.folder.value(), home()), pack(items, spaces(), day(new Date())));
+    });
+  }
+
+  readBackup(cx) { this.step(cx, "Reading…", "Not read", () => this.findBackup()); }
+
+  async findBackup() {
+    const { backup } = this;
+    backup.found = backup.done = null;
+    let path = typedPath(backup.file.value(), home());
+    if (!path) throw new Error("choose a file first");
+    // Herdr's files are in WSL then, and the window to choose with gives Windows paths.
+    if (window()?.platform === "windows" && settings()?.wsl && /^([a-z]:[\\/]|\\\\)/i.test(path)) {
+      const r = await exec("wslpath", ["-a", "-u", path], { timeout: 30000 });
+      if (r.code === 0) path = r.stdout.replace(/\n$/, "");
+    }
+    const text = await DISK.read(path);
+    if (text === null) throw new Error("there is no such file");
+    const items = unpack(text), counts = {};
+    // Tried on a copy.
+    for (const kind of KINDS) counts[kind] = merge([...(await load(DISK, this.path(kind)))], items[kind], spaces());
+    backup.found = { items, says: sums(counts, false), any: KINDS.some((kind) => counts[kind].added) };
+  }
+
+  importAll(cx) {
+    const { backup } = this, { items } = backup.found;
+    this.step(cx, "Importing…", "Not imported", async (cx) => {
+      const counts = { notes: { added: 0, both: 0, same: 0, away: 0 }, prompts: { added: 0, both: 0, same: 0, away: 0 } };
+      for (const kind of KINDS) {
+        try { counts[kind] = await this.change(cx, kind, (all) => merge(all, items[kind], spaces())); }
+        catch (e) { throw new Error(`${message(e)}.${counts.notes.added ? " The notes are in, the prompts are not." : ""}`); }
+      }
+      Object.assign(backup, { found: null, done: sums(counts, true) });
+    });
+  }
+
   // The small window for a text selected in a terminal.
   ask(cx, { kind, text, space }) {
     this.kind = kind;
@@ -583,12 +673,13 @@ export default class Drawer extends View {
     const list = kind === "notes" && !gone ? listed(this.notesOf(this.space, this.place), { query: this.query }) : listed(items ?? [], { query: this.query, space, deleted: gone });
     const many = (which) => (which === "notes" ? this.notesOf(this.space) : (this.items.prompts ?? []).filter((x) => !x.deleted)).length;
     const lost = (items ?? []).filter((x) => x.deleted && (space === null || x.space === space)).length;
-    const choose = (id, cx) => { if (id !== kind) this.leave(cx, () => { this.kind = id; this.view = null; this.error = this.note = null; }); };
+    const choose = (id, cx) => { if (id === kind) { if (this.view === "backup") { this.view = null; cx.notify(); } } else this.leave(cx, () => { this.kind = id; this.view = null; this.error = this.note = null; }); };
     const all = targets(), target = targetOf(all, this.target);
 
     const tabs = h_flex().flex_none().gap(4).items_center().children([["notes", "Notes"], ["prompts", "Prompts"]].map(([id, label]) => hold(h_flex().id(`drawer-${id}`)).h(28).px(10).gap(6).items_center().rounded(7).cursor_pointer()
       .when(id === kind, (el) => el.bg(t.selected)).when(id !== kind, (el) => el.text_color(t.muted).hover((s) => s.bg(t.hover)))
-      .on_click((_e, cx) => choose(id, cx)).child(label).child(div().text_size(11).text_color(t.dim).child(String(many(id))))));
+      .on_click((_e, cx) => choose(id, cx)).child(label).child(div().text_size(11).text_color(t.dim).child(String(many(id)))))
+      .concat(small("drawer-more", "more", "Export or import", (cx) => (this.view === "backup" ? (this.view = null, cx.notify()) : this.openBackup(cx)), this.view === "backup")));
 
     // Where a note is.
     const own = (x) => x.place === "project";
@@ -596,7 +687,7 @@ export default class Drawer extends View {
       .tooltip(own(x) ? `In the project${x.on ? ` on ${x.on}` : ""}: ${this.short(x)}` : "Only in Herdr, on this computer")
       .child(glyph(own(x) ? "project" : "computer", 11, own(x) ? t.ansi4 : t.muted)).child(own(x) ? "Project" : "Local");
     const places = (at, onPick) => this.places(at, onPick, hold);
-    const line = (x) => row(`item-${x.id}`, file?.id === x.id, (cx) => { if (file?.id !== x.id) this.leave(cx, (cx) => { const now = this.find(x.id); if (now) this.open(cx, now, now); }); })
+    const line = (x) => row(`item-${x.id}`, file?.id === x.id, (cx) => { if (file?.id === x.id) { if (this.view === "backup") { this.view = null; cx.notify(); } } else this.leave(cx, (cx) => { const now = this.find(x.id); if (now) this.open(cx, now, now); }); })
       .child(v_flex().flex_1().min_w(0)
         .child(h_flex().gap(6).items_center().child(div().flex_1().min_w(0).truncate().child(titleOf({ ...x, name: named(x) }))).when(Boolean(x.pinned), (el) => el.child(glyph("pin", 12, t.accent))).child(div().flex_none().text_size(11).text_color(t.dim).child(when(x.changed ?? 0))))
         .child(h_flex().gap(6).items_center().when(kind === "notes", (el) => el.child(badge(x)))
@@ -714,7 +805,24 @@ export default class Drawer extends View {
           .child(button("trip-go", trip.keep ? "Copy" : "Move", go, true, (cx) => this.carry(cx, { place: trip.place, space: trip.space }, trip.keep))));
     };
 
-    const inside = this.view === "carry" && file ? carryPane : this.view === "spaces" ? spacesPane : this.view === "target" ? targetPane : this.view === "fill" ? fillPane : null;
+    const backupPane = () => {
+      const { backup } = this, { saved, found, done } = backup, tell = (lines, color = t.muted) => v_flex().flex_none().gap(3).text_size(12).text_color(color).children(lines.map((x) => div().child(x)));
+      const line = (id, input, kind, name, primary, go) => (narrow ? v_flex() : h_flex()).flex_none().gap(8).child(hold(div().id(`${id}-path`)).when(!narrow, (el) => el.flex_1()).min_w(0).child(field(input).h(30)))
+        .child(h_flex().flex_none().gap(8).justify_end().child(button(`${id}-choose`, "Choose…", idle, false, (cx) => this.choose(cx, input, kind))).child(button(`${id}-go`, name, idle, primary, go)));
+      return scroll("drawer-backup").gap(10).size_full()
+        .child(h_flex().flex_none().gap(6).items_center().child(small("backup-back", "back", "Back", (cx) => { this.view = null; cx.notify(); })).child(div().flex_1().min_w(0).truncate().font_semibold().child("Export and import")))
+        .child(v_flex().flex_none().gap(8).p(12).rounded(9).border_1().border_color(t.border).child(div().font_semibold().child("Export"))
+          .child(quiet("Saves your Local notes and all prompts in a file, as plain text. Project notes stay in their projects."))
+          .child(line("export", backup.folder, "folder", "Export", true, (cx) => this.exportAll(cx)))
+          .when(Boolean(saved), (el) => el.child(tell(saved.map((x) => `Saved: ${x}`), t.ansi2))))
+        .child(v_flex().flex_none().gap(8).p(12).rounded(9).border_1().border_color(t.border).child(div().font_semibold().child("Import"))
+          .child(quiet("Adds what is in such a file. Nothing you have is changed or deleted."))
+          .child(line("import", backup.file, "file", "Read", !found, (cx) => this.readBackup(cx)))
+          .when(Boolean(found), (el) => el.child(tell(found.says, t.foreground)).when(found.any, (el) => el.child(h_flex().justify_end().child(button("import-all", "Import", idle, true, (cx) => this.importAll(cx))))))
+          .when(Boolean(done), (el) => el.child(tell(done, t.ansi2))));
+    };
+
+    const inside = this.view === "backup" ? backupPane : this.view === "carry" && file ? carryPane : this.view === "spaces" ? spacesPane : this.view === "target" ? targetPane : this.view === "fill" ? fillPane : null;
     const hint = () => div().size_full().flex().items_center().justify_center().p(20).child(quiet(kind === "notes" ? "Choose a note, or make a new one." : "Choose a prompt, or make a new one."));
     const body = narrow ? div().flex_1().min_h(0).child(inside ? inside() : file ? filePane() : listPane(true))
       : h_flex().flex_1().min_h(0).rounded(9).border_1().border_color(t.border).overflow_hidden()

@@ -47,6 +47,18 @@ To use a note or a prompt, choose the terminal below it. At first that is the on
 - In a plain terminal every line could run as a command. So there is no **Send**, and a text of several lines is only copied: paste it yourself.
 - **Insert** uses the clipboard for a moment and then puts your text back there. A copied picture is lost.
 
+## Export and import
+
+![Export and import in the Drawer](backup.png)
+
+Click **⋯** next to **Prompts** to keep a copy of your notes and prompts, or to take them to another computer.
+
+- **Export** saves your **Local** notes and all prompts as `herdr-drawer-<date>.json` in the folder you choose. If that would be over 1 MB, you get one file for notes and one for prompts. **Project** notes and **Deleted** are left out. The file is plain text, not encrypted.
+- **Import** first shows what is in the file. Click **Import** to add it. Nothing you have is changed. What you have already is skipped. If a note or prompt differs from yours, both stay and the added one is marked **(imported)**.
+- On another computer, notes go to the space with the same name. If it is not open, find them in the list of spaces under **Not open now**.
+
+**Choose…** opens your system’s file window. If there is none, as in some WSL setups, type or paste the path.
+
 ## Storage and recovery
 
 **Deleted** keeps the last 50 deleted items on your computer. **Restore** brings a deleted project note back as a **Local** note. Use **Move to Project** to put it back. If you edit an item in two windows at once, Drawer keeps both versions.
