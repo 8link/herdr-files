@@ -15,9 +15,9 @@ They work with the project and machine of the terminal you are in, on your own c
 
 | Transfer | Agents |
 | --- | --- |
-| [![Transfer with two folders of a server selected](docs/screenshot.png)](docs/screenshot.png) | [![AI agents on a server, with the instruction files of Claude Code](docs/agents.png)](docs/agents.png) |
+| <a href="docs/screenshot.png"><img src="docs/screenshot.png" alt="Transfer with two folders of a server selected" width="420"></a> | <a href="docs/agents.png"><img src="docs/agents.png" alt="AI agents on a server, with the instruction files of Claude Code" width="420"></a> |
 | **Drawer** | **Disk** |
-| [![Drawer with a reusable prompt open](docs/drawer.png)](docs/drawer.png) | [![Disk space of a server and the largest folders of a project](docs/disk.png)](docs/disk.png) |
+| <a href="docs/drawer.png"><img src="docs/drawer.png" alt="Drawer with a reusable prompt open" width="420"></a> | <a href="docs/disk.png"><img src="docs/disk.png" alt="Disk space of a server and the largest folders of a project" width="420"></a> |
 
 You need Herdr: herdr-files is an add-on and does not work on its own. It is open source and not made by the Herdr team.
 
@@ -69,7 +69,7 @@ The window opens in the folder of your terminal.
 
 ## Viewer and Preview
 
-<img src="docs/terminal-menu.png" alt="The right-click menu in the terminal, with a path selected" width="360" align="right">
+<img src="docs/terminal-menu.png" alt="The right-click menu in the terminal, with a path selected" width="840">
 
 **From the terminal:** an agent prints `src/app.js:120` or the path of a screenshot. Select it and right-click:
 
@@ -80,8 +80,6 @@ The window opens in the folder of your terminal.
 **In Transfer:** double-click Markdown, source code, a log or an image to see it inside Herdr. **Preview** opens a read-only copy of a PDF, office document, audio or video in your usual app.
 
 [Viewer and Preview](docs/preview.md) · [Terminal menu](docs/files.md#right-click-menu-in-the-terminal)
-
-<br clear="all">
 
 ## Agents
 
@@ -98,7 +96,7 @@ Gemini CLI and GitHub Copilot are supported too. Others, such as Cursor and Amp,
 
 ## Drawer: notes and prompts
 
-![Local and project notes of a space in one list](docs/notes.png)
+<img src="docs/notes.png" alt="Local and project notes of a space in one list" width="840">
 
 - **Notes** belong to a space. Keep them **Local**, only on your computer, or in the **Project** as Markdown files that agents can read and edit too.
 - **Prompts** work everywhere. Write `{{file}}` where something changes, and you are asked for it. `{{branch}}`, `{{folder}}` and others are filled in for you.
@@ -118,7 +116,7 @@ The tab bar always shows how much space is free, in red when little is left. Cli
 
 ## Updates
 
-![Versions of Herdr, herdr-core and herdr-files, with the list of changes](docs/updates.png)
+<img src="docs/updates.png" alt="Versions of Herdr, herdr-core and herdr-files, with the list of changes" width="840">
 
 A dot on **Updates** means that Herdr, herdr-core or herdr-files has a newer version. See what changed in herdr-files, then update it with one button.
 
@@ -126,9 +124,9 @@ A dot on **Updates** means that Herdr, herdr-core or herdr-files has a newer ver
 
 ## Float or dock
 
-![Transfer docked in Herdr’s right panel, beside the terminal](docs/docked.png)
+<img src="docs/docked.png" alt="Transfer docked in Herdr’s right panel, beside the terminal" width="840">
 
-Transfer, Disk, Agents and Drawer open as floating windows. **Dock** puts one into Herdr’s right panel, beside your terminal, and each remembers where you want it. Right-click a [space in the sidebar](docs/files.md#right-click-menu-of-a-space) to open them for another project.
+Transfer, Disk, Agents and Drawer open as floating windows. **Dock** puts one into Herdr’s right panel, beside your terminal, and each remembers where you want it. Drag the right or bottom edge or the corner of a floating window to resize it. It keeps that size. Right-click a [space in the sidebar](docs/files.md#right-click-menu-of-a-space) to open them for another project.
 
 ## Compatibility
 

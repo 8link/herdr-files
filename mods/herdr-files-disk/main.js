@@ -5,12 +5,13 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, closeOverlay, theme, settings, checking, spaces } from "herdr";
+import { props, closeOverlay, theme, checking, spaces } from "herdr";
 import { diskOf, disksOf, measure, inside, projectFolder, sizeText, isLow } from "./disk.js";
 import { diskHost } from "./disk-button.js";
 import { workspace } from "./workspace.js";
-import { inPanel, stayInPanel, goesToPanel, openTool, hidePanel, measured, ROOM, NARROW, BARE, dockButton, closeButton, titleBar, patience } from "./dock.js";
+import { inPanel, stayInPanel, goesToPanel, openTool, hidePanel, measured, sizeOf, resizable, ROOM, NARROW, BARE, dockButton, closeButton, titleBar, patience } from "./dock.js";
 
+const SIZE = { key: "herdr-files.size.disk", start: { width: 600, height: 680 }, least: { width: 380, height: 420 } };
 const message = (e) => String(e?.message ?? e);
 // What was measured, by machine and folder: { found, at }. Kept while Herdr runs, as it took time.
 const known = new Map();
@@ -107,10 +108,8 @@ export default class DiskSpace extends View {
 
   render(_cx) {
     if (this.moved) return div();
-    const t = theme(), { docked, place, chosen, inner } = this, zoom = Number(settings()?.zoom) || 1;
-    const view = globalThis.window.viewport_size();
-    const width = docked ? this.room.width : Math.min(600, view.width / zoom - 24), height = Math.min(680, view.height / zoom - 24);
-    const narrow = docked && width < NARROW, bare = docked && width < BARE, pad = docked ? 12 : 16, wait = this.busy !== null ? "Wait until it is calculated" : null;
+    const t = theme(), { docked, place, chosen, inner } = this, { width, height } = docked ? this.room : sizeOf(this, SIZE);
+    const narrow = width < NARROW, bare = docked && width < BARE, pad = docked ? 12 : 16, wait = this.busy !== null ? "Wait until it is calculated" : null;
     const length = narrow ? 60 : 120, close = () => (docked ? hidePanel() : closeOverlay(props().overlay));
     const windows = !place?.on && diskHost((x) => x).windows;
     const hold = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
@@ -134,7 +133,7 @@ export default class DiskSpace extends View {
     const most = shown ? Math.max(1, shown.folders[0]?.size ?? 0, shown.files) : 1;
     const busy = this.busy !== null;
 
-    const frame = (el) => (docked ? measured(el, this) : el.w(width).h(height).flex_none().bg(t.popover));
+    const frame = (el) => (docked ? measured(el, this) : resizable(el, this, SIZE));
     return frame(v_flex().id("herdr-files-disk")).track_focus(this.handle).p(pad).gap(10).text_size(13).text_color(t.foreground)
       .on_key_down((e, cx) => {
         if (e.key !== "escape") return;
@@ -144,7 +143,7 @@ export default class DiskSpace extends View {
       .child(titleBar(h_flex().id("disk-title"), "herdr-files-disk", () => this.about(), wait).flex_none().items_center().gap(8)
         .child(div().flex_1().min_w(0).truncate().text_size(docked ? 14 : 15).font_semibold().child(`Disk space on ${place?.on ?? "this computer"}`))
         .children([dockButton("herdr-files-disk", () => this.about(), wait, bare), closeButton("disk-close", close, bare)].filter(Boolean)))
-      .child(hold(v_flex().id("disk-places")).flex_none().h(Math.min(242, 14 + 66 * (this.disks?.length ?? 1) + (this.project !== null ? 30 : 0))).p(6).rounded(9).border_1().border_color(t.border).bg(t.background).overflow_y_scrollbar()
+      .child(hold(v_flex().id("disk-places")).flex_none().h(Math.min(242, docked ? 242 : height - 260, 14 + 66 * (this.disks?.length ?? 1) + (this.project !== null ? 30 : 0))).p(6).rounded(9).border_1().border_color(t.border).bg(t.background).overflow_y_scrollbar()
         .children((this.disks ?? []).map((d) => {
           const low = isLow(d), used = d.total - d.free, room = width - 2 * pad - 30, color = low ? t.ansi1 : t.accent;
           const part = (dot, name, bytes) => h_flex().gap(6).items_center().child(div().size(8).flex_none().rounded(4).bg(dot))

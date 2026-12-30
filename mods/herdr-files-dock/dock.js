@@ -1,8 +1,9 @@
 // Windows that can also be docked: shown in Herdr's right panel, where Files and Changes are.
+// Also what all of the windows need: their buttons, changing their size, and waiting for a busy machine.
 // The installer copies this file into the other mods of herdr-files, and into its copies of the tab bar and the
 // sidebar, as a mod can't use the files of another. It also adds the windows to the panel of the layout.
 
-import { svg } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { run, props, layout, spaces, panes, focused, shared, setShared, openOverlay, closeOverlay, settings, theme } from "herdr";
 
@@ -122,11 +123,73 @@ export function stayInPanel(mod, view, cx) {
 
 /** Keeps `view.room`, the size of the panel, up to date. */
 export const measured = (el, view) => el.size_full().min_w(0).min_h(0).overflow_hidden().on_size_change(({ width, height }, cx) => {
-  const zoom = Number(settings()?.zoom) || 1, room = { width: Math.round(width / zoom), height: Math.round(height / zoom) };
+  const room = { width: Math.round(width / zoomed()), height: Math.round(height / zoomed()) };
   if (room.width === view.room?.width && room.height === view.room?.height) return;
   view.room = room;
   cx.notify();
 });
+const zoomed = () => Number(settings()?.zoom) || 1;
+// Any size, made to fit in Herdr's window. A height of null: as high as what is in it.
+function fitting(size, { start, least }) {
+  const view = globalThis.window.viewport_size();
+  const fit = (side) => { const want = Number(size?.[side]) || start[side]; return want && least[side] ? Math.round(Math.min(Math.max(least[side], want), view[side] / zoomed() - 24)) : null; };
+  return { width: fit("width"), height: fit("height") };
+}
+
+/** The size of a floating window: { width, height }, as the user left it. `spec`: { key, start, least }, where `key` is where the size is
+ *  kept, and `start` and `least` are sizes. A `start.height` of null is as high as what is in it, until the user changes it, or always
+ *  without a `least.height`. */
+export const sizeOf = (view, spec) => view.sizing?.size ?? fitting(shared(spec.key), spec);
+
+/** Gives a floating window that size, with a right and a bottom edge and a corner to drag. Herdr's windows have no resizing of their
+ *  own, but are as big as what is in them. While that goes on, `view.sizing` is { edge, from, start, size, centred }. */
+export function resizable(el, view, spec) {
+  const t = theme(), size = sizeOf(view, spec), auto = size.height === null, flat = !spec.least.height;
+  const end = (cx) => {
+    const s = view.sizing;
+    if (!s) return;
+    view.sizing = null;
+    if (s.size !== s.start) setShared(spec.key, s.size);
+    cx.notify();
+  };
+  const drag = (e, cx) => {
+    const s = view.sizing, port = globalThis.window.viewport_size();
+    if (e.pressed_button !== "left") return end(cx);
+    // Until it is moved, Herdr keeps the window centred: then both sides grow, so the
+    // edge follows the pointer only at twice the pace.
+    s.centred ??= {
+      width: Math.abs(e.bounds.x + e.bounds.width / 2 - port.width / 2) < 2,
+      height: Math.abs(e.bounds.y + e.bounds.height / 2 - port.height / 2) < 2,
+    };
+    s.high ??= s.start.height ?? e.bounds.height / zoomed();
+    const grown = (side, from, moved) => from + moved / zoomed() * (s.centred[side] ? 2 : 1);
+    const now = fitting({
+      width: s.edge === "bottom" ? s.start.width : grown("width", s.start.width, e.position.x - s.from.x),
+      height: s.edge === "right" ? s.start.height : grown("height", s.high, e.position.y - s.from.y),
+    }, spec);
+    if (now.width === s.size.width && now.height === s.size.height) return;
+    s.size = now;
+    cx.notify();
+  };
+  const grip = (edge) => div().id(`size-${edge}`).absolute().right(0).bottom(0).on_mouse_down("left", (e, cx) => {
+    cx.stop_propagation();
+    view.sizing = { edge: flat ? "right" : edge, from: e.position, start: size, size, centred: null };
+    cx.notify();
+  });
+  return el.relative().w(size.width).when(!auto, (el) => el.h(size.height)).flex_none().bg(t.popover)
+    .on_window_mouse_move((e, cx) => {
+      if (view.sizing) return drag(e, cx);
+      // Herdr's own window may have changed size, which redraws nothing here.
+      const now = sizeOf(view, spec);
+      if (now.width !== size.width || now.height !== size.height) cx.notify();
+    })
+    .when(Boolean(view.sizing), (el) => el.on_window_mouse_up("left", (_e, cx) => end(cx)))
+    .child(grip("right").top(0).w(6).cursor_ew_resize())
+    .when(!flat, (el) => el.child(grip("bottom").left(0).h(6).cursor_ns_resize()))
+    .child((flat ? grip("corner").cursor_ew_resize() : grip("corner").cursor_nwse_resize()).size(16)
+      .child(div().absolute().right(4).bottom(4).size(7).border_r_2().border_b_2().border_color(t.dim)));
+}
+
 /** The size of the panel until it was measured. */
 export const ROOM = { width: 367, height: 600 };
 

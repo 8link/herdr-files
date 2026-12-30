@@ -18,7 +18,7 @@ Click a terminal, then **Transfer** in the tab bar. Or right-click the terminal 
 | Stop a copy | **Stop**. No half-copied file is left under the real name. |
 | Sort | **Name**, **Date** or **Size**; **Ascending** switches the order. |
 | Move the window | Drag its background. |
-| Resize the window | Drag its right or bottom edge, or the corner. |
+| Resize the window | Drag its right or bottom edge, or the corner. All floating windows of herdr-files can be resized this way, and each keeps its size. |
 
 If something with the same name is already there, you choose: skip it, keep both, or replace it. Folders are merged: files with the same name
 are replaced, others stay. The sorting and window size are remembered.

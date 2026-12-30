@@ -10,9 +10,12 @@ import { KINDS, fileOf, newId, isBlank, titleOf, aboutOf, load, update, put, edi
 import { pack, unpack, merge, told as sums, typedPath, joined, store } from "./backup.js";
 import { look, write, rename, remove, fileName, freeName, toFile, pathOf } from "./project.js";
 import { targets, targetOf, insert, projectPlace, projectHost } from "./targets.js";
-import { inPanel, stayInPanel, goesToPanel, hidePanel, panelShows, measured, ROOM, BARE, dockButton, closeButton, titleBar, patience } from "./dock.js";
+import { inPanel, stayInPanel, goesToPanel, hidePanel, panelShows, measured, sizeOf, resizable, ROOM, BARE, dockButton, closeButton, titleBar, patience } from "./dock.js";
 
 const MOD = "herdr-files-drawer", SIDE = 268, CHANGED = "herdr-files.drawer-changed", ALL = "*";
+const SIZE = { key: "herdr-files.size.drawer", start: { width: 840, height: 600 }, least: { width: 420, height: 400 } };
+// "Save as note" is as high as the text, until it is given another size.
+const ASK_SIZE = { key: "herdr-files.size.drawer-save", start: { width: 460, height: null }, least: { width: 360, height: 260 } };
 const DISK = { read: (path) => readTextFile(path), write: writeTextFile };
 // The note last open in each space, and what was last filled in for each field.
 const LAST = new Map(), VALUES = {};
@@ -68,7 +71,8 @@ export default class Drawer extends View {
   // A window opened in the panel changes with the space, but not while something is being written.
   get free() { return !this.busy && !this.file?.dirty && !this.fill; }
   get wait() { return this.busy || this.fill || this.file?.saving ? "Finish this first" : null; }
-  get narrow() { return this.docked && this.room.width < 640; }
+  get size() { return this.docked ? this.room : sizeOf(this, SIZE); }
+  get narrow() { return this.size.width < 640; }
 
   about() {
     const { file } = this, draft = file?.dirty ? { item: file.item, base: file.isNew ? null : file.base, typed: { name: file.name.value(), text: file.editor.value() } } : null;
@@ -649,8 +653,7 @@ export default class Drawer extends View {
   render(_cx) {
     if (this.moved) return div();
     if (this.asked) return this.renderAsked();
-    const t = theme(), { file, docked, kind, narrow } = this, zoom = Number(settings()?.zoom) || 1, port = globalThis.window.viewport_size();
-    const width = docked ? this.room.width : Math.min(840, port.width / zoom - 24), height = Math.min(600, port.height / zoom - 24);
+    const t = theme(), { file, docked, kind, narrow, size: { width } } = this;
     const bare = docked && width < BARE, pad = docked ? 12 : 16, idle = !this.busy;
     const hold = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
     const glyph = (name, size = 15, color = t.muted) => svg(`mods/${MOD}/${name}.svg`).size(size).flex_none().text_color(color);
@@ -833,7 +836,7 @@ export default class Drawer extends View {
     // What went to another space is one click away.
     const after = !this.error && !this.busy && this.done && this.done.text === this.note ? [link("done-show", "Show it", "Open it where it is now", (cx) => this.show(cx, this.done.go))] : [];
     const shutWindow = (cx) => (docked ? this.leaveHidden(cx) : this.leave(cx, () => closeOverlay(props().overlay)));
-    const frame = (el) => (docked ? measured(el, this) : el.w(width).h(height).flex_none().bg(t.popover));
+    const frame = (el) => (docked ? measured(el, this) : resizable(el, this, SIZE));
     return frame(v_flex().id("herdr-files-drawer-window")).track_focus(this.handle).p(pad).gap(10).text_size(13).text_color(t.foreground)
       .on_key_down((e, cx) => {
         const main = e.modifiers?.control || e.modifiers?.platform;
@@ -873,19 +876,19 @@ export default class Drawer extends View {
   }
 
   renderAsked() {
-    const t = theme(), { asked } = this, zoom = Number(settings()?.zoom) || 1, width = Math.min(460, globalThis.window.viewport_size().width / zoom - 24), idle = !this.busy && !asked.done;
+    const t = theme(), { asked } = this, fixed = sizeOf(this, ASK_SIZE).height !== null, idle = !this.busy && !asked.done;
     const hold = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation()), shut = () => closeOverlay(props().overlay), notes = asked.kind === "notes";
     const button = (id, label, primary, onClick) => hold(h_flex().id(id)).h(30).px(14).flex_none().items_center().rounded(8).border_1()
       .border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
       .when(idle, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88)).on_click((_e, cx) => onClick(cx))).when(!idle, (el) => el.opacity(0.45)).child(label);
     const says = this.error ?? this.busy ?? asked.done, lines = asked.text.split("\n");
-    return v_flex().id("drawer-ask").track_focus(this.handle).w(width).flex_none().p(16).gap(10).bg(t.popover).text_size(13).text_color(t.foreground)
+    return resizable(v_flex().id("drawer-ask"), this, ASK_SIZE).track_focus(this.handle).p(16).gap(10).text_size(13).text_color(t.foreground)
       .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); shut(); } })
       .child(h_flex().gap(8).items_baseline().child(div().flex_none().text_size(15).font_semibold().child(notes ? "Save as note" : "Save as prompt"))
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(notes ? `Space: ${this.nameOf(this.space)}` : "For all spaces")))
       .child(hold(div().id("ask-name")).child(Input.new(asked.input).h(34).px(10).rounded(8).border_1().border_color(t.accent).bg(t.background).text_color(t.foreground)))
       .when(notes, (el) => el.child(this.places(asked.place, (id) => { asked.place = id; }, hold)))
-      .child(hold(v_flex().id("ask-text")).h(Math.min(150, 20 + 19 * lines.length)).flex_none().px(10).py(8).rounded(8).border_1().border_color(t.border).overflow_y_scrollbar().font_family("Geist Mono").text_size(11.5).text_color(t.muted)
+      .child(hold(v_flex().id("ask-text")).when(fixed, (el) => el.flex_1().min_h(0)).when(!fixed, (el) => el.h(Math.min(150, 20 + 19 * lines.length)).flex_none()).px(10).py(8).rounded(8).border_1().border_color(t.border).overflow_y_scrollbar().font_family("Geist Mono").text_size(11.5).text_color(t.muted)
         .children(lines.slice(0, 200).map((l) => div().flex_none().child(l || " "))))
       .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).text_size(12).text_color(this.error ? t.ansi1 : asked.done ? t.ansi2 : t.dim).child(says ?? " "))
         .child(button("ask-cancel", "Cancel", false, shut)).child(button("ask-save", "Save", true, (cx) => this.keep(cx))));

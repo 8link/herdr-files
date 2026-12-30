@@ -13,20 +13,15 @@ import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, 
 import { language, look, fileType } from "./view.js";
 import { newPast, moved, target, stepped } from "./past.js";
 import { renderViewer } from "./viewer.js";
-import { inPanel, stayInPanel, goesToPanel, openWindow, hidePanel, measured, ROOM, NARROW, BARE, dockButton, closeButton, refreshButton, titleBar, patience } from "./dock.js";
+import { inPanel, stayInPanel, goesToPanel, openWindow, hidePanel, measured, sizeOf, resizable, ROOM, NARROW, BARE, dockButton, closeButton, refreshButton, titleBar, patience } from "./dock.js";
 import { newImageFolder, dropImageFolder, sweepImages } from "./images.js";
 
 const message = (e) => String(e?.message ?? e);
 const LAST_FOLDER = "file-transfer.folder", SORT = "file-transfer.sort";
 const SORTS = [["name", "Name"], ["modified", "Date"], ["size", "Size"]];
 const SIZE = "file-transfer.size", VIEW_SIZE = "file-transfer.view-size", START_SIZE = { width: 760, height: 640 }, LEAST = { width: 460, height: 400 };
-const zoom = () => Number(settings()?.zoom) || 1;
-// Any size, made to fit in Herdr's window. (`window` here is Herdr's, not the global one.)
-const fitting = (size) => {
-  const view = globalThis.window.viewport_size();
-  const fit = (side) => Math.round(Math.min(Math.max(LEAST[side], Number(size?.[side]) || START_SIZE[side]), view[side] / zoom() - 24));
-  return { width: fit("width"), height: fit("height") };
-};
+// The small window of Preview and Download is always as high as what is in it.
+const QUICK = { key: "file-transfer.quick-size", start: { width: 420, height: null }, least: { width: 320 } };
 const MONO = "Geist Mono";
 const MENU_WIDTH = 190, MENU_ROW = 30, SUGGESTIONS = 8;
 // Where the address bar ends, from the top of the window.
@@ -43,7 +38,7 @@ export default class FileTransfer extends View {
     this.handle = cx.focus_handle();
     this.docked = inPanel();
     this.room = ROOM;         // the size of the panel, when docked
-    this.sizing = null;       // { edge, from, start, size, centred } while an edge is dragged
+    this.sizing = null;       // while an edge is dragged, see resizable() in dock.js
     this.reset();
     if (checking()) return;
     this.calm = patience(cx);
@@ -737,37 +732,7 @@ export default class FileTransfer extends View {
     cx.notify();
   }
 
-  get sizeKey() { return this.viewing ? VIEW_SIZE : SIZE; }
-
-  // Herdr's windows have no resizing of their own, but are as big as what is in them.
-  resize(e, cx) {
-    const s = this.sizing;
-    if (!s) return;
-    if (e.pressed_button !== "left") return this.endResize(cx);
-    const view = globalThis.window.viewport_size();
-    // Until it is moved, Herdr keeps the window centred: then both sides grow, so the
-    // edge follows the pointer only at twice the pace.
-    s.centred ??= {
-      width: Math.abs(e.bounds.x + e.bounds.width / 2 - view.width / 2) < 2,
-      height: Math.abs(e.bounds.y + e.bounds.height / 2 - view.height / 2) < 2,
-    };
-    const grown = (side, moved) => s.start[side] + moved / zoom() * (s.centred[side] ? 2 : 1);
-    const size = fitting({
-      width: s.edge === "bottom" ? s.start.width : grown("width", e.position.x - s.from.x),
-      height: s.edge === "right" ? s.start.height : grown("height", e.position.y - s.from.y),
-    });
-    if (size.width === s.size.width && size.height === s.size.height) return;
-    s.size = size;
-    cx.notify();
-  }
-
-  endResize(cx) {
-    const s = this.sizing;
-    if (!s) return;
-    this.sizing = null;
-    if (s.size !== s.start) setShared(this.sizeKey, s.size);
-    cx.notify();
-  }
+  get sizes() { return { key: this.viewing ? VIEW_SIZE : SIZE, start: START_SIZE, least: LEAST }; }
 
   // A click selects. A double-click opens a folder, and shows a file in a window of its own.
   click(entry, click, cx) {
@@ -799,14 +764,9 @@ export default class FileTransfer extends View {
 
   render(_cx) {
     if (this.moved) return div();
-    const t = theme(), { docked } = this, size = docked ? this.room : this.sizing ? this.sizing.size : fitting(shared(this.sizeKey));
+    const t = theme(), { docked } = this, size = docked ? this.room : sizeOf(this, this.sizes);
     // In the panel there may be little room.
     const narrow = docked && size.width < NARROW, bare = docked && size.width < BARE, pad = docked ? 12 : 16;
-    const grip = (edge) => div().id(`ft-size-${edge}`).absolute().on_mouse_down("left", (e, cx) => {
-      cx.stop_propagation();
-      this.sizing = { edge, from: e.position, start: size, size, centred: null };
-      cx.notify();
-    });
     const idle = !this.busy && !this.job && !this.question && Boolean(this.folder);
     // A press that reaches the window drags it, so controls stop theirs.
     const hold = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
@@ -873,8 +833,8 @@ export default class FileTransfer extends View {
 
     // Our own list of folders and questions need the whole window.
     if (this.quick && !local && !question) {
-      const { name, missing, from, download } = this.quick, width = Math.min(420, size.width);
-      return v_flex().id("file-transfer-preview").track_focus(this.handle).w(width).flex_none().p(16).gap(10).bg(t.popover).text_size(13).text_color(t.foreground)
+      const { name, missing, from, download } = this.quick, { width } = sizeOf(this, QUICK);
+      return resizable(v_flex().id("file-transfer-preview"), this, QUICK).track_focus(this.handle).p(16).gap(10).text_size(13).text_color(t.foreground)
         .on_key_down((e, cx) => {
           if (e.key !== "escape" && !(e.key === "enter" && !this.busy && !this.job)) return;
           cx.stop_propagation();
@@ -893,27 +853,15 @@ export default class FileTransfer extends View {
           .child(div().w(width - 32).h(8).rounded(4).bg(t.hover).child(div().h(8).w(Math.max(8, (width - 32) * progress.share)).rounded(4).bg(t.accent))));
     }
 
-    const grips = (el) => docked ? measured(el, this) : el.w(size.width).h(size.height).flex_none().bg(t.popover)
-      .on_window_mouse_move((e, cx) => {
-        if (this.sizing) return this.resize(e, cx);
-        // Herdr's own window may have changed size, which redraws nothing here.
-        const now = fitting(shared(this.sizeKey));
-        if (now.width !== size.width || now.height !== size.height) cx.notify();
-      })
-      .when(Boolean(this.sizing), (el) => el.on_window_mouse_up("left", (_e, cx) => this.endResize(cx)))
-      .child(grip("right").top(0).right(0).w(6).h(size.height).cursor_ew_resize())
-      .child(grip("bottom").left(0).bottom(0).h(6).w(size.width).cursor_ns_resize())
-      .child(grip("corner").right(0).bottom(0).size(16).cursor_nwse_resize()
-        .child(div().absolute().right(4).bottom(4).size(7).border_r_2().border_b_2().border_color(t.dim)));
+    const frame = (el) => (docked ? measured(el, this) : resizable(el, this, this.sizes));
+    if (this.viewing && !local && !question) return frame(renderViewer(this, { t, size, button, hold, progress }));
 
-    if (this.viewing && !local && !question) return grips(renderViewer(this, { t, size, button, hold, progress }));
-
-    return grips(v_flex().id("file-transfer").track_focus(this.handle).relative().p(pad).gap(10).text_size(13).text_color(t.foreground)
+    return frame(v_flex().id("file-transfer").track_focus(this.handle).relative().p(pad).gap(10).text_size(13).text_color(t.foreground)
       .on_mouse_down("right", (e, cx) => {
         if (!this.menu || !e.local_position || !e.bounds) return;
         cx.stop_propagation();
         this.handle.focus();
-        const height = this.menuItems(this.menu.entry).length * MENU_ROW + 12, z = zoom();
+        const height = this.menuItems(this.menu.entry).length * MENU_ROW + 12, z = Number(settings()?.zoom) || 1;
         this.menu.x = Math.max(0, Math.min(e.local_position.x / z, e.bounds.width / z - MENU_WIDTH - 6));
         this.menu.y = Math.max(0, Math.min(e.local_position.y / z, e.bounds.height / z - height - 6));
         cx.notify();

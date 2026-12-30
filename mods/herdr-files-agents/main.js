@@ -5,14 +5,15 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
-import { props, closeOverlay, theme, settings, checking, shared, setShared, focused, terminals } from "herdr";
+import { props, closeOverlay, theme, checking, shared, setShared, focused, terminals } from "herdr";
 import { connect, disconnect, isReady, hasRule, save, canSave, RULE } from "./agents.js";
 import { inventory, sessionsOf } from "./inventory.js";
 import { usageOf, tellsUsage, until } from "./usage.js";
 import { machine, agentsHost, CHANGED } from "./agents-button.js";
-import { inPanel, stayInPanel, goesToPanel, hidePanel, measured, ROOM, BARE, dockButton, closeButton, refreshButton, titleBar, patience } from "./dock.js";
+import { inPanel, stayInPanel, goesToPanel, hidePanel, measured, sizeOf, resizable, ROOM, BARE, dockButton, closeButton, refreshButton, titleBar, patience } from "./dock.js";
 
 const MONO = "Geist Mono", SIDE = 272;
+const SIZE = { key: "herdr-files.size.agents", start: { width: 900, height: 640 }, least: { width: 420, height: 400 } };
 // What the agents said last: opening the window again within a minute does not ask again.
 const USAGE = new Map(), FRESH = 60000;
 const message = (e) => String(e?.message ?? e);
@@ -206,10 +207,9 @@ export default class Agents extends View {
 
   render(_cx) {
     if (this.moved) return div();
-    const t = theme(), { found, file, docked } = this, zoom = Number(settings()?.zoom) || 1, view = globalThis.window.viewport_size();
-    const width = docked ? this.room.width : Math.min(900, view.width / zoom - 24), height = Math.min(640, view.height / zoom - 24), idle = !this.busy;
+    const t = theme(), { found, file, docked } = this, { width, height } = docked ? this.room : sizeOf(this, SIZE), idle = !this.busy;
     // Without room for both beside each other, the list of agents is above the rest.
-    const narrow = docked && width < 640, bare = docked && width < BARE, pad = docked ? 12 : 16;
+    const narrow = width < 640, bare = docked && width < BARE, pad = docked ? 12 : 16;
     const sessions = sessionsOf(terminals(), this.on), close = () => (docked ? hidePanel() : closeOverlay(props().overlay));
     const hold = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
     const button = (id, label, enabled, primary, onClick) =>
@@ -248,7 +248,7 @@ export default class Agents extends View {
     const mark = (a, size) => (a.face ? (a.face.icon ? (a.face.tint ? svg(a.face.icon).size(size).flex_none().text_color(t.foreground) : image(a.face.icon).w(size).h(size).flex_none()) : div().size(size).flex_none()) : face(a.key, size));
     const lines = agents.length + (this.linked.length ? 1 : 0);
     const side = hold(v_flex().id("agents-side")).flex_none().gap(2).p(6).overflow_y_scrollbar().border_color(t.border)
-      .when(!narrow, (el) => el.w(SIDE).h_full().border_r_1()).when(narrow, (el) => el.w_full().h(Math.min(this.room.height * 0.4, 24 + 38 * Math.max(1, lines))).border_b_1())
+      .when(!narrow, (el) => el.w(SIDE).h_full().border_r_1()).when(narrow, (el) => el.w_full().h(Math.min(height * 0.4, 24 + 38 * Math.max(1, lines))).border_b_1())
       .children(agents.map((a) => row(`agent-${a.id}`, !links && agent === a, (cx) => go(a.id, cx))
         .child(mark(a, 20))
         .child(v_flex().flex_1().min_w(0).child(div().truncate().child(named(a)[0])).when(Boolean(named(a)[1]), (el) => el.child(div().truncate().text_size(11).text_color(t.dim).child(named(a)[1]))))
@@ -356,7 +356,7 @@ export default class Agents extends View {
         .child(button("file-drop", "Discard them", true, true, (cx) => this.leave(cx, file.asking, true)))));
 
     const pane = file ? filePane() : links && this.linked.length ? linksPane() : agent ? agentPane(agent) : div().p(8).text_color(t.dim).child(found ? "Nothing to show." : this.busy ?? "");
-    const frame = (el) => (docked ? measured(el, this) : el.w(width).h(height).flex_none().bg(t.popover));
+    const frame = (el) => (docked ? measured(el, this) : resizable(el, this, SIZE));
     return frame(v_flex().id("herdr-files-agents-window")).track_focus(this.handle).p(pad).gap(docked ? 10 : 12).text_size(13).text_color(t.foreground)
       .on_key_down((e, cx) => {
         if (file && e.key === "s" && (e.modifiers?.control || e.modifiers?.platform)) { cx.stop_propagation(); return this.save(cx); }

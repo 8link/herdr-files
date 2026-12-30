@@ -6,11 +6,13 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { hc, run, props, closeOverlay, theme, window, settings, appHome, readTextFile, shared, setShared, checking, updates } from "herdr";
-import { closeButton } from "./dock.js";
+import { closeButton, sizeOf, resizable } from "./dock.js";
 import { updateCommand, outcome } from "./update.js";
 import { FOUND, HOME, STALE, UPDATING, look, isDue, holdUp, updating, installed, sourceOf, isStale } from "./versions.js";
 
 const RUN = "herdr-files.update", MONO = "Geist Mono";
+// As high as what is in it, until it is given another size.
+const SIZE = { key: "herdr-files.size.updates", start: { width: 540, height: null }, least: { width: 400, height: 260 } };
 const time = (at) => { const d = new Date(at), two = (n) => String(n).padStart(2, "0"); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
 
 export default class Update extends View {
@@ -129,8 +131,9 @@ export default class Update extends View {
   leave() { closeOverlay(props().overlay); }
 
   render(_cx) {
-    const t = theme(), { state } = this, zoom = Number(settings()?.zoom) || 1;
-    const width = Math.min(540, globalThis.window.viewport_size().width / zoom - 24);
+    const t = theme(), { state } = this, { width, height } = sizeOf(this, SIZE), fixed = height !== null;
+    // What is between the title and the buttons, and gets the room that is left.
+    const middle = (id) => v_flex().id(id).gap(12).when(fixed, (el) => el.flex_1().min_h(0).overflow_y_scrollbar());
     const button = (id, label, primary, onClick) =>
       h_flex().id(id).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).h(32).px(14).flex_none().items_center().rounded(8).border_1()
         .border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
@@ -142,7 +145,7 @@ export default class Update extends View {
     const box = (id, text) => v_flex().id(id).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).flex_none().p(10).rounded(9).border_1().border_color(t.border).bg(t.background)
       .font_family(MONO).text_size(11.5).text_color(t.muted).children(text.split("\n").map((l) => div().line_height("18px").child(apart(l) || " ")));
 
-    if (state === "versions") return this.versions(t, width, button);
+    if (state === "versions") return this.versions(t, middle, button);
     const held = holdUp(shared);
     const title = { ask: "Update herdr-files", running: "Updating…", none: "You are up to date", updated: "Updated", failed: "The update did not finish" }[state];
     const words = {
@@ -152,7 +155,7 @@ export default class Update extends View {
       updated: "The new version is on. If another window of herdr-files is open, close it and open it again.",
       failed: "The installer says why below. You can safely try again.",
     }[state];
-    return v_flex().id("herdr-files-update").track_focus(this.handle).w(width).flex_none().p(16).gap(12).bg(t.popover).text_size(13).text_color(t.foreground)
+    return resizable(v_flex().id("herdr-files-update"), this, SIZE).track_focus(this.handle).p(16).gap(12).text_size(13).text_color(t.foreground)
       .on_key_down((e, cx) => {
         if (e.key === "escape") this.leave();
         else if (e.key === "enter" && (state === "ask" || state === "failed")) this.start(cx);
@@ -163,13 +166,13 @@ export default class Update extends View {
       .child(h_flex().items_center().gap(8)
         .child(div().flex_1().min_w(0).text_size(15).font_semibold().when(state === "failed", (el) => el.text_color(t.ansi1)).when(state === "none" || state === "updated", (el) => el.text_color(t.ansi2)).child(title))
         .child(div().flex_none().text_size(12).text_color(t.dim).child(this.version ? `Installed: ${this.version.slice(0, 7)}` : "")))
-      .child(div().child(words))
+      .child(middle("update-middle").child(div().flex_none().child(words))
       .when(state === "ask" && Boolean(this.command), (el) => el
         .child(div().text_color(t.muted).child(`This command will run in ${this.command.shell}, on this computer. It downloads the installer from GitHub:`))
         .child(box("update-command", this.command.shown)))
       .when(state === "ask" && Boolean(held), (el) => el.child(div().text_color(t.ansi3).child(held)))
       .when(state !== "ask", (el) => el
-        .child(box("update-output", this.text || (state === "running" ? "Starting the installer…" : "(it printed nothing)")).h(high(this.text || " ")).overflow_y_scrollbar()))
+        .child(box("update-output", this.text || (state === "running" ? "Starting the installer…" : "(it printed nothing)")).h(fixed ? Math.max(high(this.text || " "), height - 190) : high(this.text || " ")).overflow_y_scrollbar())))
       .child(h_flex().gap(8).justify_end()
         .when(state === "ask", (el) => el.child(button("update-cancel", "Back", false, (cx) => { this.state = "versions"; cx.notify(); })).when(!held, (el) => el.child(button("update-start", "Update", true, (cx) => this.start(cx)))))
         .when(state === "failed", (el) => el.child(button("update-close", "Close", false, () => this.leave())).child(button("update-again", "Try again", true, (cx) => this.start(cx))))
@@ -177,7 +180,7 @@ export default class Update extends View {
   }
 
   // What is installed, what is newer, and a button for each.
-  versions(t, width, button) {
+  versions(t, middle, button) {
     const u = updates(), { app, core } = u, found = shared(FOUND), known = found && found.from === this.version ? found : null;
     const small = (id, label, onClick) => button(id, label, true, onClick).h(28).px(11);
     const act = (id, label, name) => small(id, label, (cx) => { this.error = null; this.ask(name); cx.notify(); });
@@ -210,7 +213,7 @@ export default class Update extends View {
 
     const line = () => div().h(1).flex_none().bg(t.border), busy = this.looking || u.checking;
     const checked = [u.checked && !off ? u.checked * 1000 : 0, known?.at ?? 0].filter(Boolean);
-    return v_flex().id("herdr-files-update").track_focus(this.handle).w(width).flex_none().p(16).gap(12).bg(t.popover).text_size(13).text_color(t.foreground)
+    return resizable(v_flex().id("herdr-files-update"), this, SIZE).track_focus(this.handle).p(16).gap(12).text_size(13).text_color(t.foreground)
       .on_key_down((e, cx) => {
         if (e.key !== "escape") return;
         this.leave();
@@ -220,10 +223,10 @@ export default class Update extends View {
         .child(div().flex_1().min_w(0).text_size(15).font_semibold().child("Updates"))
         .child(button("up-check", busy ? "Checking…" : "Check now", false, (cx) => { if (!busy) this.look(cx, true); }))
         .child(closeButton("up-close", () => this.leave()).h(32)))
-      .child(v_flex().flex_none().rounded(9).border_1().border_color(t.border).bg(t.background)
+      .child(middle("up-middle").child(v_flex().flex_none().rounded(9).border_1().border_color(t.border).bg(t.background)
         .child(row("Herdr", app.version, herdr[0], Boolean(herdr[2]), herdr[1])).child(line())
         .child(row("herdr-core", core.version, base[0], Boolean(base[2]), base[1])).child(line())
-        .child(row(this.source.repo === HOME.repo && this.source.ref === HOME.ref ? "herdr-files" : `${this.source.repo} (${this.source.ref})`, this.version?.slice(0, 7), own[0], own[2], own[1], own[3])))
+        .child(row(this.source.repo === HOME.repo && this.source.ref === HOME.ref ? "herdr-files" : `${this.source.repo} (${this.source.ref})`, this.version?.slice(0, 7), own[0], own[2], own[1], own[3]))))
       .when(Boolean(this.error), (el) => el.child(div().text_color(t.ansi1).child(this.error)))
       .child(div().text_size(12).text_color(t.dim).child(`${u.mode === "off" ? "Automatic checks are off in Herdr's settings." : "Checked at every start of Herdr and every hour."}${checked.length ? ` Last check at ${time(Math.max(...checked))}.` : ""}`));
   }
