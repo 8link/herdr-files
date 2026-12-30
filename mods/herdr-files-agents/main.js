@@ -1,6 +1,7 @@
 // The AI agents on the shown terminal's machine: which are installed or running, the instructions, skills and
 // hooks they start with, how much of their limits is used, and whether they can reach each other through herdr-core. The instructions can be
 // edited here. Props (optional): { machine: null for this computer, folder }, for another place than the shown terminal's. Nothing is changed before a button is pressed.
+// With `docked` it is the copy in Herdr's right panel, which changes with the shown space.
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
@@ -9,6 +10,7 @@ import { connect, disconnect, isReady, hasRule, save, canSave, RULE } from "./ag
 import { inventory, sessionsOf } from "./inventory.js";
 import { usageOf, tellsUsage, until } from "./usage.js";
 import { machine, agentsHost, CHANGED } from "./agents-button.js";
+import { inPanel, stayInPanel, goesToPanel, hidePanel, measured, ROOM, BARE, dockButton, closeButton, refreshButton, titleBar } from "./dock.js";
 
 const MONO = "Geist Mono", SIDE = 272;
 // What the agents said last: opening the window again within a minute does not ask again.
@@ -28,31 +30,52 @@ function about(a) {
 export default class Agents extends View {
   init(_props, cx) {
     this.handle = cx.focus_handle();
+    this.docked = inPanel();
+    this.room = ROOM;         // the size of the panel, when docked
+    this.tab = "instructions";
+    this.reset();
+    if (checking()) return;
+    if (this.docked) return stayInPanel("herdr-files-agents", this, cx);
+    if (this.moved = goesToPanel("herdr-files-agents", cx)) return;
+    this.handle.focus();
+    this.begin(cx, props() ?? {});
+  }
+
+  reset() {
     this.found = null;        // from inventory()
     this.at = null;           // the shown agent's id, or "links" for how they reach each other
-    this.tab = "instructions";
     this.file = null;         // the open file: { path, name, old, first, crlf, bom, editor, fixed, dirty, asking, clash }
     this.busy = null;
     this.error = null;
     this.note = null;
-    if (checking()) return;
-    this.handle.focus();
-    const about = props();
-    this.on = about?.machine !== undefined ? about.machine : machine();
+  }
+
+  get free() { return !this.busy && !this.file; }
+  // Why it can't be docked now, or taken out of the panel: the other copy starts anew.
+  get wait() { return this.file?.dirty ? "Save or discard your changes first" : this.busy ? "Wait a moment" : null; }
+
+  about() { return { machine: this.on, folder: this.cwd ?? undefined, at: this.at, tab: this.tab }; }
+
+  // Starts, or starts over with something else to show: see the props above.
+  begin(cx, about) {
+    this.reset();
+    if (about.tab) Object.assign(this, { at: about.at, tab: about.tab });
+    this.on = about.machine !== undefined ? about.machine : machine();
     // Of another place without a folder, nothing: the shown terminal's would be another project's.
-    this.cwd = (about?.machine !== undefined ? about.folder : focused()?.cwd) || null;
+    this.cwd = (about.machine !== undefined ? about.folder : focused()?.cwd) || null;
     this.look(cx);
   }
 
-  look(cx, again = false) { this.work(cx, "Looking…", async () => {}, (cx) => this.ask(cx, again)); }
+  look(cx, again = false) { this.work(cx, "Looking…", null, (cx) => this.ask(cx, again)); }
 
   // Asks each agent for its limits, all at once. The window does not wait for it.
   ask(cx, again) {
     const host = agentsHost();
     for (const a of this.found?.agents ?? []) {
       const key = `${this.on ?? ""}|${a.id}`, was = USAGE.get(key);
-      if (!tellsUsage(a.key) || !a.program || was?.busy || (!again && was && Date.now() - was.at < FRESH)) continue;
-      const now = { ...was, busy: true, at: Date.now() };
+      if (!tellsUsage(a.key) || !a.program || (was?.busy && was.by === this) || (!again && was && !was.busy && Date.now() - was.at < FRESH)) continue;
+      // One that is busy for a window closed meanwhile never gets its answer.
+      const now = { ...was, by: this, busy: true, at: Date.now() };
       USAGE.set(key, now);
       cx.spawn(async (cx) => {
         try { Object.assign(now, { said: await usageOf(host, this.on, a), error: null }); } catch (e) { Object.assign(now, { said: null, error: message(e) }); }
@@ -63,7 +86,8 @@ export default class Agents extends View {
     cx.notify();
   }
 
-  // Does something, then looks again.
+  // Does something, or nothing, then looks again. The commands of a window that opens have to start at once: after an
+  // `await` Herdr may count them to the window or menu that is closing just then, and stop them with it.
   work(cx, busy, action, then = null) {
     if (this.busy) return;
     Object.assign(this, { busy, error: null, note: null });
@@ -71,7 +95,7 @@ export default class Agents extends View {
     cx.spawn(async (cx) => {
       const failed = (e) => { this.error ??= message(e); };
       let note = null;
-      try { note = await action(); } catch (e) { failed(e); }
+      try { if (action) note = await action(); } catch (e) { failed(e); }
       try { this.found = await inventory(agentsHost(), this.on, this.cwd); } catch (e) { failed(e); }
       if (!this.error) this.note = note ?? null;
       this.at ??= this.missing ? "links" : this.found?.agents[0]?.id ?? null;
@@ -180,9 +204,12 @@ export default class Agents extends View {
   }
 
   render(_cx) {
-    const t = theme(), { found, file } = this, zoom = Number(settings()?.zoom) || 1, view = globalThis.window.viewport_size();
-    const width = Math.min(900, view.width / zoom - 24), height = Math.min(640, view.height / zoom - 24), idle = !this.busy;
-    const sessions = sessionsOf(terminals(), this.on), close = () => closeOverlay(props().overlay);
+    if (this.moved) return div();
+    const t = theme(), { found, file, docked } = this, zoom = Number(settings()?.zoom) || 1, view = globalThis.window.viewport_size();
+    const width = docked ? this.room.width : Math.min(900, view.width / zoom - 24), height = Math.min(640, view.height / zoom - 24), idle = !this.busy;
+    // Without room for both beside each other, the list of agents is above the rest.
+    const narrow = docked && width < 640, bare = docked && width < BARE, pad = docked ? 12 : 16;
+    const sessions = sessionsOf(terminals(), this.on), close = () => (docked ? hidePanel() : closeOverlay(props().overlay));
     const hold = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
     const button = (id, label, enabled, primary, onClick) =>
       hold(h_flex().id(id)).h(30).px(12).flex_none().items_center().rounded(8).border_1()
@@ -218,7 +245,9 @@ export default class Agents extends View {
       .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover))).on_click((_e, cx) => onClick(cx));
     const badge = (id, name, color, tip, text) => h_flex().id(id).gap(3).flex_none().items_center().tooltip(tip).child(glyph(name, 13, color)).when(Boolean(text), (el) => el.child(div().text_size(11).text_color(color).child(text)));
     const mark = (a, size) => (a.face ? (a.face.icon ? (a.face.tint ? svg(a.face.icon).size(size).flex_none().text_color(t.foreground) : image(a.face.icon).w(size).h(size).flex_none()) : div().size(size).flex_none()) : face(a.key, size));
-    const side = hold(v_flex().id("agents-side")).w(SIDE).h_full().flex_none().gap(2).p(6).overflow_y_scrollbar().border_r_1().border_color(t.border)
+    const lines = agents.length + (this.linked.length ? 1 : 0);
+    const side = hold(v_flex().id("agents-side")).flex_none().gap(2).p(6).overflow_y_scrollbar().border_color(t.border)
+      .when(!narrow, (el) => el.w(SIDE).h_full().border_r_1()).when(narrow, (el) => el.w_full().h(Math.min(this.room.height * 0.4, 24 + 38 * Math.max(1, lines))).border_b_1())
       .children(agents.map((a) => row(`agent-${a.id}`, !links && agent === a, (cx) => go(a.id, cx))
         .child(mark(a, 20))
         .child(v_flex().flex_1().min_w(0).child(div().truncate().child(named(a)[0])).when(Boolean(named(a)[1]), (el) => el.child(div().truncate().text_size(11).text_color(t.dim).child(named(a)[1]))))
@@ -259,7 +288,7 @@ export default class Agents extends View {
         .when(!a.hooks.length, (el) => el.child(div().p(8).child(quiet("No hooks. They are commands an agent runs by itself, for example when it starts."))))
         .children(a.problems.map((p) => div().px(8).py(4).text_size(12).text_color(t.ansi3).child(this.short(p)))),
       usage: (a) => {
-        const u = usage(a), said = u?.said, room = width - SIDE - 66;
+        const u = usage(a), said = u?.said, room = narrow ? width - 2 * pad - 34 : width - SIDE - 2 * pad - 34;
         return scroll("agents-usage")
           .children((said?.limits ?? []).map((l, i) => v_flex().id(`limit-${i}`).flex_none().px(8).py(8).gap(6)
             .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().child(l.name)).child(div().flex_none().text_color(alarm(l.used, t.foreground)).child(`${percent(l)} used`)))
@@ -286,7 +315,7 @@ export default class Agents extends View {
       return v_flex().size_full().gap(8)
         .child(h_flex().flex_none().gap(10).items_center().px(8).child(mark(a, 26)).child(v_flex().flex_1().min_w(0)
           .child(div().truncate().font_semibold().child(a.name)).child(div().truncate().text_size(12).text_color(t.muted).child(about1(a)))))
-        .child(h_flex().flex_none().gap(4).px(4).children(all.map(([id, label, n]) => hold(h_flex().id(`tab-${id}`)).h(28).px(9).gap(5).items_center().rounded(7).cursor_pointer()
+        .child(h_flex().flex_none().when(narrow, (el) => el.flex_wrap()).gap(4).px(4).children(all.map(([id, label, n]) => hold(h_flex().id(`tab-${id}`)).h(28).px(9).gap(5).items_center().rounded(7).cursor_pointer()
           .when(id === tab, (el) => el.bg(t.selected)).when(id !== tab, (el) => el.text_color(t.muted).hover((s) => s.bg(t.hover)))
           .on_click((_e, cx) => { this.tab = id; cx.notify(); }).child(label).child(div().text_size(11).text_color(t.dim).child(String(n))))))
         .when(!a.instructions, (el) => el.child(div().flex_none().px(8).child(quiet("Which files this agent reads is not known here yet, so only its terminals are shown."))))
@@ -326,18 +355,22 @@ export default class Agents extends View {
         .child(button("file-drop", "Discard them", true, true, (cx) => this.leave(cx, file.asking, true)))));
 
     const pane = file ? filePane() : links && this.linked.length ? linksPane() : agent ? agentPane(agent) : div().p(8).text_color(t.dim).child(found ? "Nothing to show." : this.busy ?? "");
-    return v_flex().id("herdr-files-agents-window").track_focus(this.handle).w(width).h(height).flex_none().p(16).gap(12).bg(t.popover).text_size(13).text_color(t.foreground)
+    const frame = (el) => (docked ? measured(el, this) : el.w(width).h(height).flex_none().bg(t.popover));
+    return frame(v_flex().id("herdr-files-agents-window")).track_focus(this.handle).p(pad).gap(docked ? 10 : 12).text_size(13).text_color(t.foreground)
       .on_key_down((e, cx) => {
         if (file && e.key === "s" && (e.modifiers?.control || e.modifiers?.platform)) { cx.stop_propagation(); return this.save(cx); }
         if (e.key !== "escape") return;
         cx.stop_propagation();
-        file ? this.leave(cx) : close();
+        if (file) this.leave(cx);
+        else if (!docked) close();
       })
-      .child(h_flex().flex_none().items_center().gap(8)
-        .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(`AI agents on ${this.on ?? "this computer"}`))
-        .child(button("agents-again", "Refresh", idle && !file, false, (cx) => this.look(cx, true)))
-        .child(button("agents-close", "Close", true, false, (cx) => this.leave(cx, close))))
-      .child(h_flex().flex_1().min_h(0).rounded(9).border_1().border_color(t.border).overflow_hidden().child(side).child(div().flex_1().min_w(0).h_full().px(8).py(10).child(pane)))
+      .child(titleBar(h_flex().id("agents-title"), "herdr-files-agents", () => this.about(), this.wait).flex_none().items_center().gap(8)
+        .child(div().flex_1().min_w(0).truncate().text_size(docked ? 14 : 15).font_semibold().child(`AI agents on ${this.on ?? "this computer"}`))
+        // In the panel a file stays open while it is hidden.
+        .children([refreshButton("agents-again", idle && !file, (cx) => this.look(cx, true), narrow), dockButton("herdr-files-agents", () => this.about(), this.wait, bare),
+          closeButton("agents-close", (cx) => (docked ? close() : this.leave(cx, close)), bare)].filter(Boolean)))
+      .child((narrow ? v_flex() : h_flex()).flex_1().min_h(0).rounded(9).border_1().border_color(t.border).overflow_hidden()
+        .when(!narrow || !file, (el) => el.child(side)).child(div().flex_1().min_w(0).min_h(0).when(!narrow, (el) => el.h_full()).px(8).py(10).child(pane)))
       .when(Boolean(this.error ?? this.note), (el) => el.child(div().flex_none().text_color(this.error ? t.ansi1 : t.ansi2).child(this.error ?? this.note)))
       .when(Boolean(this.busy) && Boolean(found), (el) => el.child(div().flex_none().text_color(t.dim).child(this.busy)));
   }

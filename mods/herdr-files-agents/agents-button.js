@@ -4,8 +4,9 @@
 
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { exec, spaces, focused, openOverlay, checking, theme, window, settings, shared, readTextFile, writeTextFile } from "herdr";
+import { exec, spaces, focused, checking, theme, window, settings, shared, readTextFile, writeTextFile } from "herdr";
 import { agentsOf, isReady } from "./agents.js";
+import { toolButton } from "./dock.js";
 
 /** The room the button takes with its label. */
 export const AGENTS_WIDTH = 92;
@@ -40,14 +41,12 @@ export function watchAgents(cx) {
   return state;
 }
 
-export function agentsButton({ agents, on }, label) {
+export function agentsButton({ agents, on }, label, tool = toolButton()) {
   const t = theme(), ready = agents?.length ? agents.every(isReady) : null, where = on ?? "this computer";
-  return h_flex().id("herdr-files-agents").h(28).px(9).gap(6).flex_none().items_center().rounded(7)
+  return tool(h_flex().id("herdr-files-agents").h(28).px(9).gap(6).flex_none().items_center().rounded(7)
     .accessibility_label("AI agents")
     .tooltip(ready === null ? "AI agents and Herdr" : ready ? `The agents on ${where} can reach each other through Herdr` : `Some agents on ${where} are not connected to Herdr. Click to see`)
-    .text_size(12.5).text_color(t.muted).hover((s) => s.bg(t.hover))
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .on_click(() => openOverlay({ mod: "herdr-files-agents", kind: "window" }))
+    .text_size(12.5).text_color(t.muted).hover((s) => s.bg(t.hover)), "herdr-files-agents")
     .child(svg("mods/herdr-files-agents/agents.svg").size(14))
     .when(label, (el) => el.child("Agents"))
     .when(ready !== null, (el) => el.child(div().size(7).flex_none().rounded(4).bg(ready ? t.ansi2 : t.ansi3)));

@@ -139,6 +139,8 @@ def layout(path, bar, side):
     tree = json.loads(read(path))
     if '"file-transfer-menu"' not in read(path): back_up(os.path.dirname(os.path.dirname(os.path.abspath(path))), path)
     found = 0
+    # Those that can be docked, beside Herdr's Files and Changes in the right panel.
+    tools = [{"id": name, "type": "block", "content": {"mod": name, "props": {"docked": True}}} for name in ("file-transfer", "herdr-files-disk", "herdr-files-agents")]
 
     def walk(node):
         nonlocal found
@@ -150,6 +152,9 @@ def layout(path, bar, side):
             # Only the list of spaces, which is what it shows if not told: the sidebar's other parts stay Herdr's own.
             elif node.get("mod") in ("sheet-side", "sheet-side-herdr-files") and (props.get("part") or "spaces") == "spaces":
                 node["mod"] = "sheet-side-herdr-files" if side else "sheet-side"
+            if node.get("id") == "panel-body" and node.get("type") == "stack" and isinstance(node.get("children"), list):
+                there = [child.get("id") for child in node["children"] if isinstance(child, dict)]
+                node["children"] += [tool for tool in tools if tool["id"] not in there]
             for value in node.values(): walk(value)
         elif isinstance(node, list):
             for value in node: walk(value)

@@ -1,7 +1,7 @@
 [
   {
     "old": "        .when(panelIcons && enabled.includes(\"files\"), el =>",
-    "new": "        .when(panelIcons, el => el.child(h_flex().id(\"file-transfer\").h(28).px(9).gap(6).flex_none().items_center().rounded(7)\n          .accessibility_label(\"Transfer files\").tooltip(\"Send or download files\").text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover))\n          .on_mouse_down(\"left\", stop).on_click(() => openOverlay({ mod: \"file-transfer\", kind: \"window\" }))\n          .child(svg(\"mods/file-transfer/transfer.svg\").size(14)).when(panelLabels, el => el.child(\"Transfer\"))))\n        .when(panelIcons && enabled.includes(\"files\"), el =>"
+    "new": "        .when(panelIcons, el => el.child(tool(h_flex().id(\"file-transfer\").h(28).px(9).gap(6).flex_none().items_center().rounded(7)\n          .accessibility_label(\"Transfer files\").tooltip(\"Send or download files\").text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover)), \"file-transfer\")\n          .child(svg(\"mods/file-transfer/transfer.svg\").size(14)).when(panelLabels, el => el.child(\"Transfer\"))))\n        .when(panelIcons && enabled.includes(\"files\"), el =>"
   },
   {
     "old": "const panelWidths = ",
@@ -10,5 +10,17 @@
   {
     "old": "\"changes\").length * 32;",
     "new": "\"changes\").length * 32 + 32;"
+  },
+  {
+    "old": "import { spaces, panes, checking, run,",
+    "new": "import { toolButton, dockedTools } from \"./dock.js\";\nimport { spaces, panes, checking, run,"
+  },
+  {
+    "old": "const enabled = shared(\"workspace.panels\") ?? [\"files\", \"changes\"];",
+    "new": "const enabled = [...(shared(\"workspace.panels\") ?? [\"files\", \"changes\"]), ...dockedTools()];"
+  },
+  {
+    "old": "    const windowIcon = name =>",
+    "new": "    const tool = toolButton((id, cx) => this.choosePanel(space, id, cx));\n    const windowIcon = name =>"
   }
 ]

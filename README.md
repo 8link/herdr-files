@@ -17,6 +17,7 @@ The window opens in the terminal's folder. For a terminal on your own computer i
 - Rename and delete files and folders, make new folders, or copy paths.
 - Type or paste a path to go straight to a folder or file.
 - Sort by name, date or size.
+- Keep Transfer, Disk or Agents as a floating window, or dock it on the right, beside Herdr's Files and Changes.
 
 ## Install
 
@@ -56,6 +57,19 @@ Click a terminal, then **Transfer** in the tab bar. Or right-click the terminal 
 
 If something with the same name is already there, you choose: skip it, keep both, or replace it. Folders are merged: files with the same name
 are replaced, others stay. The sorting and window size are remembered.
+
+### Dock on the right, or float
+
+![Transfer docked in Herdr's right panel](docs/docked.png)
+
+Transfer, Disk space and AI agents open as floating windows. **Dock** at the top moves the window into Herdr's right panel, **Float** takes it out again.
+A double-click on the window's top row does the same. Folder and selection stay. Each window remembers where you want it.
+
+- The button of a docked window in the tab bar shows and hides it, as with **Files**. The panel shows one thing at a time; drag its edge for more room.
+- To open a window in the other place just this once, right-click its button.
+- A docked window goes with the space you are in. It waits while files are copied or a file is open for editing.
+- Hiding the panel doesn't stop a copy: it goes on, and a message tells when it is done.
+- Updates, the viewer and the small preview and download windows always float. In a layout without Herdr's right panel there is no **Dock**.
 
 ### Right-click menu in the terminal
 
@@ -249,10 +263,11 @@ Everything is in Herdr's own folder, `~/.config/herdr-app` (on Windows too):
 - `mods/herdr-files-disk`: the disk space window.
 - `mods/herdr-files-update`: the Updates window.
 - `mods/herdr-files-agents`: the AI agents window.
+- `mods/herdr-files-dock`: what docks the windows, and the right-click menu of their buttons.
 - `mods/file-transfer-menu`: the terminal's right-click menu with file transfer and Preview added.
 - `mods/sheet-tabs-herdr-files`: a copy of Herdr's tab bar with the Transfer, Disk, Agents and Updates buttons.
 - `mods/sheet-side-herdr-files`: a copy of Herdr's sidebar with more items in the menu of a space. Only the **Spaces** list uses it.
-- `layouts/<your layout>-herdr-files.json`: a copy of your layout that uses these. It is switched on.
+- `layouts/<your layout>-herdr-files.json`: a copy of your layout that uses these, with our windows in its right panel. It is switched on.
 
 Your own layout is not changed; switch back to it in Settings at any time.
 
@@ -264,11 +279,11 @@ Herdr doesn't update the copied tab bar and sidebar. After an update of Herdr, *
 - An installation that was cut short is completed by running the installer again. Only one can run at a time.
 - The copied menu and layout don't follow Herdr's updates. To make the layout anew, uninstall and install again.
 
-For only the window and the command palette entry, copy `mods/file-transfer` into Herdr's `mods` folder and skip the installer.
+For only the window and the command palette entry, copy `mods/file-transfer` and `mods/herdr-files-dock` into Herdr's `mods` folder, and `dock.js` from the second into the first. Skip the installer.
 
 ## Uninstall
 
-With the app open. This switches back to your own layout and removes the eight items above. The backup folder stays.
+With the app open. This switches back to your own layout and removes the nine items above. The backup folder stays.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/8link/herdr-files/main/install.sh | sh -s -- --uninstall

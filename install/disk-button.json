@@ -17,6 +17,6 @@
   },
   {
     "old": "        .when(panelIcons && enabled.includes(\"files\"), el =>",
-    "new": "        .when(panelIcons, el => el.child(diskButton(this.disk, panelLabels)))\n        .when(panelIcons && enabled.includes(\"files\"), el =>"
+    "new": "        .when(panelIcons, el => el.child(diskButton(this.disk, panelLabels, tool)))\n        .when(panelIcons && enabled.includes(\"files\"), el =>"
   }
 ]

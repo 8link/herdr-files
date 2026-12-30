@@ -1,8 +1,9 @@
 // What the right-click menu of a space offers besides Herdr's own items.
 // The installer copies this file, and workspace.js, into its copy of the sidebar.
 
-import { openOverlay, closeOverlay, props } from "herdr";
+import { closeOverlay, props } from "herdr";
 import { workspace } from "./workspace.js";
+import { openTool } from "./dock.js";
 
 /** Items as the sidebar's menu has them, about the space that was clicked and not the shown one. */
 export function spaceTools(id) {
@@ -10,7 +11,7 @@ export function spaceTools(id) {
   if (!place) return [];
   const item = (label, svg, mod, about) => ({ label, svg: `mods/${svg}.svg`, action: () => {
     closeOverlay(props().overlay);
-    openOverlay({ mod, kind: "window", props: about });
+    openTool(mod, about);
   } });
   const items = [
     // Files are found from a terminal, which a space may have none of.

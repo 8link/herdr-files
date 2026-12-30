@@ -16,7 +16,7 @@
     "new": "\"changes\").length * 32 + 96;"
   },
   {
-    "old": "        .when(panelIcons, el => el.child(diskButton(this.disk, panelLabels)))\n",
-    "new": "        .when(panelIcons, el => el.child(diskButton(this.disk, panelLabels)))\n        .when(panelIcons, el => el.child(agentsButton(this.agentsLight, panelLabels)))\n"
+    "old": "        .when(panelIcons, el => el.child(diskButton(this.disk, panelLabels, tool)))\n",
+    "new": "        .when(panelIcons, el => el.child(diskButton(this.disk, panelLabels, tool)))\n        .when(panelIcons, el => el.child(agentsButton(this.agentsLight, panelLabels, tool)))\n"
   }
 ]

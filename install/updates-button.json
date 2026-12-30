@@ -16,7 +16,7 @@
     "new": "\"changes\").length * 32 + 128;"
   },
   {
-    "old": "        .when(panelIcons, el => el.child(agentsButton(this.agentsLight, panelLabels)))\n",
-    "new": "        .when(panelIcons, el => el.child(agentsButton(this.agentsLight, panelLabels)))\n        .when(panelIcons, el => el.child(updatesButton(this.newer, panelLabels)))\n"
+    "old": "        .when(panelIcons, el => el.child(agentsButton(this.agentsLight, panelLabels, tool)))\n",
+    "new": "        .when(panelIcons, el => el.child(agentsButton(this.agentsLight, panelLabels, tool)))\n        .when(panelIcons, el => el.child(updatesButton(this.newer, panelLabels)))\n"
   }
 ]

@@ -101,8 +101,10 @@ install() {
   rm -f -- "$home/mods/file-transfer/version"
   layout=$(current_layout)
   case $layout in *-herdr-files) new=$layout ;; *) new=$layout-herdr-files ;; esac
-  for m in file-transfer file-transfer-menu herdr-files-disk herdr-files-update herdr-files-agents; do
+  for m in herdr-files-dock file-transfer file-transfer-menu herdr-files-disk herdr-files-update herdr-files-agents; do
     mkdir -p "$home/mods/$m"
+    # First: the others use it.
+    cp "$here/mods/herdr-files-dock/dock.js" "$home/mods/$m/"
     cp "$here/mods/$m"/* "$home/mods/$m/"
     herdr check "$home/mods/$m" >/dev/null 2>&1 || fail "$m does not load; run: $app check $home/mods/$m"
   done
@@ -141,7 +143,7 @@ uninstall() {
   done
   # A layout of your own that uses the mods would break without them.
   for f in "$home"/layouts/*.json; do
-    if [ -f "$f" ] && grep -Eq '"(file-transfer|file-transfer-menu|herdr-files-disk|herdr-files-update|herdr-files-agents|sheet-tabs-herdr-files|sheet-side-herdr-files)"' "$f"; then
+    if [ -f "$f" ] && grep -Eq '"(file-transfer|file-transfer-menu|herdr-files-dock|herdr-files-disk|herdr-files-update|herdr-files-agents|sheet-tabs-herdr-files|sheet-side-herdr-files)"' "$f"; then
       fail "$f uses these mods, so they were kept. Change it, then run this again"
     fi
   done
@@ -149,7 +151,7 @@ uninstall() {
     rm -rf -- "$copy-new"
     if [ -f "$copy/herdr-files.json" ] || grep -q 'mod: "file-transfer"' "$copy/main.js" 2>/dev/null || grep -q 'space-menu.js' "$copy/menus.js" 2>/dev/null; then rm -rf -- "$copy"; fi
   done
-  rm -rf -- "$home/mods/file-transfer" "$home/mods/file-transfer-menu" "$home/mods/herdr-files-disk" "$home/mods/herdr-files-update" "$home/mods/herdr-files-agents"
+  rm -rf -- "$home/mods/file-transfer" "$home/mods/file-transfer-menu" "$home/mods/herdr-files-dock" "$home/mods/herdr-files-disk" "$home/mods/herdr-files-update" "$home/mods/herdr-files-agents"
   echo "herdr-files is uninstalled. Layout \"$layout\" is on."
 }
 

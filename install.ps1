@@ -240,6 +240,39 @@ function Set-Spaces($text, $to) {
     $text
 }
 
+# The layout's text with the windows that can be docked added to the right panel, beside Herdr's Files and Changes.
+function Add-Docked($text) {
+    $open = New-Object Collections.Stack
+    $key = ""; $last = ""
+    foreach ($token in [regex]::Matches($text, '"(?:[^"\\]|\\.)*"|[{}\[\]:,]')) {
+        $value = $token.Value
+        if ($value -ceq "{" -or $value -ceq "[") { $open.Push(@{ Key = $key; Id = ""; Type = ""; List = $null; End = $token.Index }); $key = "" }
+        elseif ($value -ceq "}" -or $value -ceq "]") {
+            if (-not $open.Count) { return $text }
+            $done = $open.Pop()
+            if ($value -ceq "]" -and $open.Count) {
+                if ($done.Key -ceq "children") { $open.Peek().List = @($done.End, $token.Index) }
+            } elseif ($value -ceq "}" -and $done.Id -ceq '"panel-body"' -and $done.Type -ceq '"stack"' -and $done.List) {
+                $from, $to = $done.List
+                $children = $text.Substring($from + 1, $to - $from - 1)
+                $there = @(("[" + $children + "]") | ConvertFrom-Json | ForEach-Object { $_ } | ForEach-Object { $_.id })
+                $more = @("file-transfer", "herdr-files-disk", "herdr-files-agents" | Where-Object { $there -cnotcontains $_ } | ForEach-Object { "{ `"id`": `"$_`", `"type`": `"block`", `"content`": { `"mod`": `"$_`", `"props`": { `"docked`": true } } }" })
+                if (-not $more.Count) { return $text }
+                return $text.Substring(0, $from + 1) + $children.TrimEnd() + $(if ($children.Trim()) { ", " }) + ($more -join ", ") + $text.Substring($to)
+            }
+            $key = ""
+        }
+        elseif ($value -ceq ":") { $key = $last.Trim('"') }
+        elseif ($value -ceq ",") { $key = "" }
+        else {
+            if ($open.Count -and $key -ceq "id") { $open.Peek().Id = $value }
+            if ($open.Count -and $key -ceq "type") { $open.Peek().Type = $value }
+            $last = $value
+        }
+    }
+    $text
+}
+
 # A commit as people know it.
 function Short($version) { if ($version) { $version.Substring(0, 7) } else { "an older version" } }
 
@@ -263,9 +296,11 @@ function Install-Files($from, $version) {
 
     # Written again at the end, so that a run cut short is not taken for a finished one.
     if ($old) { Remove-Item -LiteralPath $versionFile -Force }
-    foreach ($name in "file-transfer", "file-transfer-menu", "herdr-files-disk", "herdr-files-update", "herdr-files-agents") {
+    foreach ($name in "herdr-files-dock", "file-transfer", "file-transfer-menu", "herdr-files-disk", "herdr-files-update", "herdr-files-agents") {
         $to = Join-Path $mods $name
         New-Item -ItemType Directory -Force $to | Out-Null
+        # First: the others use it.
+        Copy-Item -LiteralPath (Join-Path $from "mods\herdr-files-dock\dock.js") -Destination $to -Force
         Get-ChildItem -LiteralPath (Join-Path $from "mods\$name") -File | Copy-Item -Destination $to -Force
         $check = Herdr @("check", $to)
         if (-not $check.Ok) { Fail "$name does not load: $($check.Error)" }
@@ -289,6 +324,7 @@ function Install-Files($from, $version) {
     $found = $text -cmatch $uses
     $text = $text -creplace $uses, ('${1}"' + $(if ($button) { $bar } else { "sheet-tabs" }) + '"')
     $text = Set-Spaces $text $(if ($spaceMenu) { $side } else { "sheet-side" })
+    $text = Add-Docked $text
     $menu = '("terminal_menu"\s*:\s*)("(?:[^"\\]|\\.)*"|null)'
     if ($text -cmatch $menu) { $text = $text -creplace $menu, '${1}"file-transfer-menu"' }
     else { $text = ([regex]'\{').Replace($text, "{`n  `"terminal_menu`": `"file-transfer-menu`",", 1) }
@@ -326,7 +362,7 @@ function Uninstall-Files {
         Get-ChildItem -LiteralPath $layouts -Filter "*-herdr-files.json" -File | Where-Object { Has-Text $_.FullName '"file-transfer-menu"' } | Remove-Item -Force
         # A layout of your own that uses the mods would break without them.
         foreach ($file in Get-ChildItem -LiteralPath $layouts -Filter "*.json" -File) {
-            if ((Read-Text $file.FullName) -cmatch '"(file-transfer|file-transfer-menu|herdr-files-disk|herdr-files-update|herdr-files-agents|sheet-tabs-herdr-files|sheet-side-herdr-files)"') {
+            if ((Read-Text $file.FullName) -cmatch '"(file-transfer|file-transfer-menu|herdr-files-dock|herdr-files-disk|herdr-files-update|herdr-files-agents|sheet-tabs-herdr-files|sheet-side-herdr-files)"') {
                 Fail "$($file.FullName) uses these mods, so they were kept. Change it, then run this again"
             }
         }
@@ -336,7 +372,7 @@ function Uninstall-Files {
         if (Test-Path -LiteralPath "$copy-new") { Remove-Item -LiteralPath "$copy-new" -Recurse -Force }
         if ((Test-Path -LiteralPath (Join-Path $copy $note)) -or (Has-Text (Join-Path $copy "main.js") 'mod: "file-transfer"') -or (Has-Text (Join-Path $copy "menus.js") "space-menu.js")) { Remove-Item -LiteralPath $copy -Recurse -Force }
     }
-    foreach ($name in "file-transfer", "file-transfer-menu", "herdr-files-disk", "herdr-files-update", "herdr-files-agents") {
+    foreach ($name in "herdr-files-dock", "file-transfer", "file-transfer-menu", "herdr-files-disk", "herdr-files-update", "herdr-files-agents") {
         $folder = Join-Path $mods $name
         if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
     }

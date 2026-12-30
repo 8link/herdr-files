@@ -3,6 +3,7 @@
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, TextView } from "gpui-base";
 import { sizeText } from "./transfer.js";
+import { closeButton } from "./dock.js";
 
 export function renderViewer(ft, { t, size, button, hold, progress }) {
   const view = ft.viewing, idle = !ft.busy && !ft.job;
@@ -17,7 +18,7 @@ export function renderViewer(ft, { t, size, button, hold, progress }) {
     // Shrunk to fit, never enlarged.
     return h_flex().size_full().p(8).items_center().justify_center().child(picture.size_full().max_w(width).max_h(height));
   };
-  return v_flex().id("file-view").track_focus(ft.handle).relative().w(size.width).h(size.height).flex_none().p(16).gap(10).bg(t.popover).text_size(13).text_color(t.foreground)
+  return v_flex().id("file-view").track_focus(ft.handle).relative().p(16).gap(10).text_size(13).text_color(t.foreground)
     .on_key_down((e, cx) => {
       if (e.key !== "escape") return;
       cx.stop_propagation();
@@ -30,7 +31,7 @@ export function renderViewer(ft, { t, size, button, hold, progress }) {
       .when(Boolean(view.source), (el) => el.child(button("ft-view-actual", view.actual ? "Fit" : "Actual size", true, false, (cx) => { view.actual = !view.actual; cx.notify(); })))
       .child(button("ft-view-open", "Preview", idle, false, (cx) => ft.preview({ name: view.name }, cx)))
       .when(Boolean(ft.on), (el) => el.child(button("ft-view-download", "Download…", idle, false, (cx) => ft.download(cx, [view.name]))))
-      .child(button("ft-close", "Close", true, false, (cx) => ft.leave(cx))))
+      .child(closeButton("ft-close", (cx) => ft.leave(cx))))
     .child(hold(div().id("ft-view-body")).flex_1().min_h(0).rounded(9).border_1().border_color(t.border).bg(t.background).overflow_hidden().child(body()))
     .when(Boolean(view.cut), (el) => el.child(div().flex_none().text_color(t.muted).child(`Only the first ${sizeText(view.cut)} is shown.`)))
     .when(Boolean(ft.note), (el) => el.child(div().flex_none().text_color(t.ansi2).child(ft.note)))

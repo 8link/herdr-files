@@ -6,6 +6,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { hc, run, props, closeOverlay, theme, window, settings, appHome, readTextFile, shared, setShared, checking, updates } from "herdr";
+import { closeButton } from "./dock.js";
 import { updateCommand, outcome } from "./update.js";
 import { FOUND, HOME, STALE, UPDATING, look, isDue, holdUp, updating, installed, sourceOf, isStale } from "./versions.js";
 
@@ -218,7 +219,7 @@ export default class Update extends View {
       .child(h_flex().items_center().gap(8)
         .child(div().flex_1().min_w(0).text_size(15).font_semibold().child("Updates"))
         .child(button("up-check", busy ? "Checking…" : "Check now", false, (cx) => { if (!busy) this.look(cx, true); }))
-        .child(button("up-close", "Close", false, () => this.leave())))
+        .child(closeButton("up-close", () => this.leave()).h(32)))
       .child(v_flex().flex_none().rounded(9).border_1().border_color(t.border).bg(t.background)
         .child(row("Herdr", app.version, herdr[0], Boolean(herdr[2]), herdr[1])).child(line())
         .child(row("herdr-core", core.version, base[0], Boolean(base[2]), base[1])).child(line())

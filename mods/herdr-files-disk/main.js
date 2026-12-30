@@ -1,13 +1,15 @@
 // How full the disks of the shown workspace's machine are, and which folders take the space.
-// Props (optional): { space: an id }, for another workspace than the shown one.
+// Props (optional): { space: an id }, for another workspace than the shown one; { chosen, inner }, the folder to show.
+// With `docked` it is the copy in Herdr's right panel, which changes with the shown workspace.
 // The disks show at once. Measuring folders takes time, so only a button starts it.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, closeOverlay, openOverlay, theme, settings, checking } from "herdr";
+import { props, closeOverlay, theme, settings, checking, spaces } from "herdr";
 import { diskOf, disksOf, measure, inside, projectFolder, sizeText, isLow } from "./disk.js";
 import { diskHost } from "./disk-button.js";
 import { workspace } from "./workspace.js";
+import { inPanel, stayInPanel, goesToPanel, openTool, hidePanel, measured, ROOM, NARROW, BARE, dockButton, closeButton, titleBar } from "./dock.js";
 
 const message = (e) => String(e?.message ?? e);
 // What was measured, by machine and folder: { found, at }. Kept while Herdr runs, as it took time.
@@ -17,6 +19,17 @@ const time = (at) => { const d = new Date(at), two = (n) => String(n).padStart(2
 export default class DiskSpace extends View {
   init(_props, cx) {
     this.handle = cx.focus_handle();
+    this.docked = inPanel();
+    this.room = ROOM;      // the size of the panel, when docked
+    this.reset();
+    if (checking()) return;
+    if (this.docked) return stayInPanel("herdr-files-disk", this, cx);
+    if (this.moved = goesToPanel("herdr-files-disk", cx)) return;
+    this.handle.focus();
+    this.begin(cx, props() ?? {});
+  }
+
+  reset() {
     this.disks = null;     // [{ name, free, total }]
     this.own = null;       // the name of the workspace's disk
     this.project = null;   // the workspace's folder
@@ -24,29 +37,44 @@ export default class DiskSpace extends View {
     this.inner = "";       // the folder shown in it, like "src/ui"
     this.busy = null;      // the folder being measured
     this.error = null;
-    if (checking()) return;
-    this.handle.focus();
-    this.place = workspace(props()?.space);
-    if (!this.place) { this.error = "Open a workspace first."; return; }
+  }
+
+  get free() { return this.busy === null; }
+
+  about() { return { space: this.space, chosen: this.chosen ?? undefined, inner: this.inner }; }
+
+  // Starts, or starts over with something else to show: see the props above.
+  begin(cx, { space, chosen, inner }) {
+    this.reset();
+    // As an id: docked, the shown one may be another by the time it is taken out.
+    this.space = space ?? spaces().find((s) => s.active)?.id ?? null;
+    const place = this.place = workspace(this.space);
+    cx.notify();
+    if (!place) { this.error = "Open a workspace first."; return; }
+    if (chosen !== undefined) Object.assign(this, { chosen, inner: inner ?? "" });
     this.readDisks(cx);
     cx.spawn(async (cx) => {
-      this.project = await projectFolder(diskHost(), this.place.on, this.place.folder);
-      this.chosen ??= this.project;
+      const project = await projectFolder(diskHost(), place.on, place.folder);
+      if (this.place !== place) return;
+      this.project = project;
+      this.chosen ??= project;
       cx.notify();
     });
   }
 
   readDisks(cx) {
-    const { on, folder } = this.place;
+    const { place } = this, { on, folder } = place;
     cx.spawn(async (cx) => {
       try {
         // The workspace's own may be one that `disksOf` leaves out, or a share that hangs the others.
         const own = await diskOf(diskHost(), on, folder).catch(() => null);
+        if (this.place !== place) return;
         if (own && !this.disks) { this.disks = [own]; cx.notify(); }
         const all = await disksOf(diskHost(), on);
+        if (this.place !== place) return;
         this.own = own?.name ?? null;
         this.disks = own && !all.some((d) => d.name === own.name) ? [own, ...all] : all;
-      } catch (e) { this.error = message(e); }
+      } catch (e) { if (this.place === place) this.error = message(e); }
       cx.notify();
     });
   }
@@ -77,9 +105,12 @@ export default class DiskSpace extends View {
   }
 
   render(_cx) {
-    const t = theme(), { place, chosen, inner } = this, zoom = Number(settings()?.zoom) || 1;
+    if (this.moved) return div();
+    const t = theme(), { docked, place, chosen, inner } = this, zoom = Number(settings()?.zoom) || 1;
     const view = globalThis.window.viewport_size();
-    const width = Math.min(600, view.width / zoom - 24), height = Math.min(680, view.height / zoom - 24);
+    const width = docked ? this.room.width : Math.min(600, view.width / zoom - 24), height = Math.min(680, view.height / zoom - 24);
+    const narrow = docked && width < NARROW, bare = docked && width < BARE, pad = docked ? 12 : 16, wait = this.busy !== null ? "Wait until it is calculated" : null;
+    const length = narrow ? 60 : 120, close = () => (docked ? hidePanel() : closeOverlay(props().overlay));
     const windows = !place?.on && diskHost().windows;
     const hold = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
     const button = (id, label, enabled, primary, onClick) =>
@@ -89,8 +120,8 @@ export default class DiskSpace extends View {
         .when(!enabled, (el) => el.opacity(0.45)).child(label);
     // As in the file list: digits of one width, and "B" as wide as "KB".
     const figures = (width, text) => h_flex().w(width).flex_none().justify_end().whitespace_nowrap().font_family("Geist Mono").text_size(11.5).text_color(t.muted).child(text.replace(/ B$/, " B\u00a0"));
-    const bar = (share, color) => div().w(120).h(6).flex_none().rounded(3).bg(t.hover)
-      .child(div().h(6).w(share ? Math.max(2, 120 * Math.min(1, share)) : 0).rounded(3).bg(color));
+    const bar = (share, color) => div().w(length).h(6).flex_none().rounded(3).bg(t.hover)
+      .child(div().h(6).w(share ? Math.max(2, length * Math.min(1, share)) : 0).rounded(3).bg(color));
     const icon = (name, color = t.accent) => svg(`mods/herdr-files-disk/${name}.svg`).size(16).flex_none().text_color(color);
     const line = (id, onClick) => h_flex().id(id).h(30).flex_none().px(8).gap(8).items_center().rounded(7)
       .when(Boolean(onClick), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => onClick(cx)));
@@ -102,18 +133,19 @@ export default class DiskSpace extends View {
     const most = shown ? Math.max(1, shown.folders[0]?.size ?? 0, shown.files) : 1;
     const busy = this.busy !== null;
 
-    return v_flex().id("herdr-files-disk").track_focus(this.handle).w(width).h(height).flex_none().p(16).gap(10).bg(t.popover).text_size(13).text_color(t.foreground)
+    const frame = (el) => (docked ? measured(el, this) : el.w(width).h(height).flex_none().bg(t.popover));
+    return frame(v_flex().id("herdr-files-disk")).track_focus(this.handle).p(pad).gap(10).text_size(13).text_color(t.foreground)
       .on_key_down((e, cx) => {
         if (e.key !== "escape") return;
         cx.stop_propagation();
-        closeOverlay(props().overlay);
+        if (!docked) close();
       })
-      .child(h_flex().flex_none().items_center().gap(8)
-        .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(`Disk space on ${place?.on ?? "this computer"}`))
-        .child(button("disk-close", "Close", true, false, () => closeOverlay(props().overlay))))
+      .child(titleBar(h_flex().id("disk-title"), "herdr-files-disk", () => this.about(), wait).flex_none().items_center().gap(8)
+        .child(div().flex_1().min_w(0).truncate().text_size(docked ? 14 : 15).font_semibold().child(`Disk space on ${place?.on ?? "this computer"}`))
+        .children([dockButton("herdr-files-disk", () => this.about(), wait, bare), closeButton("disk-close", close, bare)].filter(Boolean)))
       .child(hold(v_flex().id("disk-places")).flex_none().h(Math.min(242, 14 + 66 * (this.disks?.length ?? 1) + (this.project !== null ? 30 : 0))).p(6).rounded(9).border_1().border_color(t.border).bg(t.background).overflow_y_scrollbar()
         .children((this.disks ?? []).map((d) => {
-          const low = isLow(d), used = d.total - d.free, room = width - 62, color = low ? t.ansi1 : t.accent;
+          const low = isLow(d), used = d.total - d.free, room = width - 2 * pad - 30, color = low ? t.ansi1 : t.accent;
           const part = (dot, name, bytes) => h_flex().gap(6).items_center().child(div().size(8).flex_none().rounded(4).bg(dot))
             .child(div().text_color(t.muted).child(name)).child(div().font_medium().child(sizeText(bytes))).child(div().text_color(t.muted).child(`${Math.round((100 * bytes) / d.total)}%`));
           return v_flex().id(`disk-of-${d.name}`).h(66).flex_none().px(8).gap(6).justify_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover))
@@ -151,11 +183,11 @@ export default class DiskSpace extends View {
         .when(Boolean(result) && !shown, (el) => el.child(v_flex().p(8).gap(8).items_start().text_color(t.dim)
           .child("What is in here was not calculated separately.")
           .child(button("disk-deeper", "Calculate this folder", !busy, false, (cx) => { this.choose(path, cx); this.calculate(cx); }))))
-        .when(!result, (el) => el.child(div().p(8).text_color(t.dim).child(busy && this.busy === chosen ? "You can leave this window open and go on working." : "Calculate shows which folders take the space."))))
+        .when(!result, (el) => el.child(div().p(8).text_color(t.dim).child(busy && this.busy === chosen ? docked ? "You can go on working." : "You can leave this window open and go on working." : "Calculate shows which folders take the space."))))
       .when(Boolean(this.error), (el) => el.child(div().flex_none().text_color(t.ansi1).child(this.error)))
       .child(h_flex().flex_none().items_center().gap(8)
         .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(result?.found.partial ? "Some folders could not be read and are not counted" : shown ? "Click a folder to look inside" : ""))
         .when(Boolean(place?.terminal), (el) => el.child(button("disk-files-open", "Show files", chosen !== null, false,
-          () => openOverlay({ mod: "file-transfer", kind: "window", props: { terminal: place.terminal, folder: path } })))));
+          () => openTool("file-transfer", { terminal: place.terminal, folder: path })))));
   }
 }

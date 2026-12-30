@@ -5,7 +5,8 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, theme, terminals, panes, focused, terminalRows } from "herdr";
+import { run, props, closeOverlay, theme, terminals, panes, focused, terminalRows } from "herdr";
+import { openTool, openWindow } from "./dock.js";
 import { selectedText, copiedText, webAddress } from "./selection.js";
 
 const TRANSFER = "transfer", LINE = "line", WEB = "web", COPY = "terminal.copy", PASTE = "terminal.paste";
@@ -86,7 +87,8 @@ export default class TransferMenu extends View {
     closeOverlay(props()?.overlay);
     // In the browser of the computer this window is on, wherever the terminal is.
     if (item[1] === WEB) cx.open_url(item[2]);
-    else if (item[1] === TRANSFER) openOverlay({ mod: "file-transfer", kind: "window", props: item[2] });
+    // What is about a single file has a small window of its own.
+    else if (item[1] === TRANSFER) (item[2].preview || item[2].download ? openWindow : openTool)("file-transfer", item[2]);
     else run(item[1], item[2]);
   }
 

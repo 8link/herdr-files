@@ -3,9 +3,10 @@
 
 import { svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { exec, openOverlay, checking, theme, window, settings } from "herdr";
+import { exec, checking, theme, window, settings } from "herdr";
 import { diskOf, sizeText, isLow } from "./disk.js";
 import { workspace } from "./workspace.js";
+import { toolButton } from "./dock.js";
 
 /** The room the button takes with its label. */
 export const DISK_WIDTH = 112;
@@ -33,14 +34,12 @@ export function watchDisk(cx) {
   return state;
 }
 
-export function diskButton({ disk, on }, label) {
+export function diskButton({ disk, on }, label, tool = toolButton()) {
   const t = theme(), low = disk && isLow(disk);
   const where = `Disk space on ${on ?? "this computer"}`;
-  return h_flex().id("herdr-files-disk").h(28).px(9).gap(6).flex_none().items_center().rounded(7)
+  return tool(h_flex().id("herdr-files-disk").h(28).px(9).gap(6).flex_none().items_center().rounded(7)
     .accessibility_label("Disk space").tooltip(disk ? `${where}: ${sizeText(disk.total - disk.free)} used, ${sizeText(disk.free)} free` : "Disk space")
-    .text_size(12.5).text_color(low ? t.ansi1 : t.muted).hover((s) => s.bg(t.hover))
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .on_click(() => openOverlay({ mod: "herdr-files-disk", kind: "window" }))
+    .text_size(12.5).text_color(low ? t.ansi1 : t.muted).hover((s) => s.bg(t.hover)), "herdr-files-disk")
     .child(svg("mods/herdr-files-disk/disk.svg").size(14))
     .when(label, (el) => el.child(disk ? `${sizeText(disk.free)} free` : "Disk"));
 }

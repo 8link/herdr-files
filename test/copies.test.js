@@ -60,4 +60,11 @@ test("makes the copies of Herdr's sidebar anew, but keeps what somebody changed"
   assert.deepEqual(now(), ["sheet-side-herdr-files", "sheet-side-herdr-files", "sheet-side", "sheet-tabs-herdr-files"]);
   assert.ok(run("layout", layout, "", "").ok);
   assert.deepEqual(now(), ["sheet-side", "sheet-side", "sheet-side", "sheet-tabs"]);
+
+  // The right panel gets the windows that can be docked, once.
+  fs.writeFileSync(layout, JSON.stringify({ children: [{ id: "panel-body", type: "stack", active: "files", children: [{ id: "files" }, { id: "herdr-files-disk", mine: 1 }] }] }));
+  for (let i = 0; i < 2; i++) assert.ok(run("layout", layout, "1", "1").ok);
+  const panel = JSON.parse(fs.readFileSync(layout, "utf8")).children[0].children;
+  assert.deepEqual(panel.map((b) => b.id), ["files", "herdr-files-disk", "file-transfer", "herdr-files-agents"]);
+  assert.deepEqual(panel[2].content, { mod: "file-transfer", props: { docked: true } });
 });
