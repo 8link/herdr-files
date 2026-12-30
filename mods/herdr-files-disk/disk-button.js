@@ -6,18 +6,20 @@ import { h_flex } from "gpui-base";
 import { exec, checking, theme, window, settings } from "herdr";
 import { diskOf, sizeText, isLow } from "./disk.js";
 import { workspace } from "./workspace.js";
-import { toolButton } from "./dock.js";
+import { toolButton, patience } from "./dock.js";
 
 /** The room the button takes with its label. */
 export const DISK_WIDTH = 112;
 const EVERY = 5 * 60000;
 
-export const diskHost = () => ({ exec, windows: window()?.platform === "windows" && !settings()?.wsl });
+/** `calm`: from patience() in dock.js. */
+export const diskHost = (calm) => ({ exec: calm(exec), windows: window()?.platform === "windows" && !settings()?.wsl });
 
 /** Keeps the numbers up to date while the tab bar lives. */
 export function watchDisk(cx) {
   const state = { disk: null, on: null };
   if (checking()) return state;
+  const calm = patience(cx);
   cx.spawn(async (cx) => {
     for (let key = null, at = 0; ; await cx.sleep(2000)) {
       const place = workspace(), now = place && `${place.on}\n${place.folder}`;
@@ -26,7 +28,7 @@ export function watchDisk(cx) {
       if (now !== key && state.disk) { state.disk = null; cx.notify(); }
       key = now;
       at = Date.now();
-      const disk = place && await diskOf(diskHost(), place.on, place.folder).catch(() => null);
+      const disk = place && await diskOf(diskHost(calm), place.on, place.folder).catch(() => null);
       Object.assign(state, { disk, on: place?.on ?? null });
       cx.notify();
     }

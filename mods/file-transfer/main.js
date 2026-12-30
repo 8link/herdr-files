@@ -13,7 +13,7 @@ import { findMachine, listFolder, whatExists, transfer, cancel, abandon, sweep, 
 import { language, look, fileType } from "./view.js";
 import { newPast, moved, target, stepped } from "./past.js";
 import { renderViewer } from "./viewer.js";
-import { inPanel, stayInPanel, goesToPanel, openWindow, hidePanel, measured, ROOM, NARROW, BARE, dockButton, closeButton, refreshButton, titleBar } from "./dock.js";
+import { inPanel, stayInPanel, goesToPanel, openWindow, hidePanel, measured, ROOM, NARROW, BARE, dockButton, closeButton, refreshButton, titleBar, patience } from "./dock.js";
 import { newImageFolder, dropImageFolder, sweepImages } from "./images.js";
 
 const message = (e) => String(e?.message ?? e);
@@ -46,6 +46,7 @@ export default class FileTransfer extends View {
     this.sizing = null;       // { edge, from, start, size, centred } while an edge is dragged
     this.reset();
     if (checking()) return;
+    this.calm = patience(cx);
     // Tab moves the keyboard to the next field unless something further in has its own use for it.
     cx.bind_keys([{ keystroke: "tab", action: "file_transfer_complete", context: "FileTransferAddress" }]);
     cx.spawn(async () => { await sweepImages(); });
@@ -135,7 +136,7 @@ export default class FileTransfer extends View {
     // With `wsl` set in the Windows app, exec and hc run in that distribution: then
     // "this computer" is Linux, though the window and its dialogs are Windows'.
     const wsl = settings()?.wsl || null;
-    return { exec, hc, sleep: (ms) => cx.sleep(ms), wsl, windows: window()?.platform === "windows" && !wsl };
+    return { exec: this.calm(exec), hc, sleep: (ms) => cx.sleep(ms), wsl, windows: window()?.platform === "windows" && !wsl };
   }
 
   // Whether the files shown have Windows' paths.

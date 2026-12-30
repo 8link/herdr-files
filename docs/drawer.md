@@ -15,11 +15,15 @@ Choose a space or **All spaces**. Filter the list by **All**, **Local** or **Pro
 - **Local** notes stay in Herdr on your computer, even for a remote space. You can still find them after you close the space.
 - **Project** notes are Markdown files in `.notes/<title>.md` on the space’s machine. Drawer uses the Git repository root or, outside Git, the space’s folder. Anyone with read access to the folder can read the notes. Agents with write access can edit them too.
 
-Open a note and choose **Move or copy…**. Pick a space, choose **This computer** or **The project**, then click **Move** or **Copy**. After a copy, each note changes independently.
+Open a note and click **Move to Project** or **Move to Local** to change where it is kept. It stays with the same space.
+
+To make a copy, or to use another space, click **Copy, or another space…**. Choose **Move** or **Copy**, **Local** or **Project**, and a space. The line at the bottom says where the note will go. If it goes to another space, **Show it** opens it there. After a copy, each note changes independently.
+
+![Choosing where a note should go](move-note.png)
 
 ### Project files
 
-- A new note is **Local** unless you choose **The project**, or use the **Project** filter where the project already has notes. Drawer creates `.notes` only when you put the first note there, and removes the folder with the last one.
+- A new note is **Local** unless you choose **Project**, or use the **Project** filter where the project already has notes. Drawer creates `.notes` only when you put the first note there, and removes the folder with the last one.
 - Changing the title renames the file. If you leave a note untitled, Drawer uses its first line as the filename when you leave the note.
 - While Notes is visible, Drawer checks for outside changes about every 5 seconds, or every 20 seconds in **All spaces**. If you and an agent edit the same note, Drawer keeps both versions and marks yours **(my copy)**.
 - When Drawer creates `.notes` in a Git repository, it adds `/.notes/` to Git’s local exclude file (usually `.git/info/exclude`) unless Git already ignores the folder. Remove that line if you want to commit the notes. Drawer leaves existing folders’ Git settings alone.
@@ -45,7 +49,7 @@ To use a note or a prompt, choose the terminal below it. At first that is the on
 
 ## Storage and recovery
 
-**Deleted** keeps the last 50 deleted items on your computer. **Restore** brings a deleted project note back as a **Local** note. Use **Move or copy…** to put it back in the project. If you edit an item in two windows at once, Drawer keeps both versions.
+**Deleted** keeps the last 50 deleted items on your computer. **Restore** brings a deleted project note back as a **Local** note. Use **Move to Project** to put it back. If you edit an item in two windows at once, Drawer keeps both versions.
 
 Local notes and prompts are plain text in `notes.json` and `prompts.json` under `~/.config/herdr-app/data/herdr-files-drawer`, up to 1 MB each. Keep passwords out of them. Drawer shares their contents with agents only when you insert or send them.
 

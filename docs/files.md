@@ -40,7 +40,7 @@ A double-click on the window's top row does the same. Folder and selection stay.
 
 ![The right-click menu in the terminal, with a path selected](terminal-menu.png)
 
-Select text and right-click it. Choose **Save as note…** or **Save as prompt…** to keep it in [Drawer](drawer.md). Confirm or edit the name. For a note, choose your computer or the project. A name is required. Click **Save** to finish.
+Select text and right-click it. Choose **Save as note…** or **Save as prompt…** to keep it in [Drawer](drawer.md). Confirm or edit the name. For a note, choose **Local** (your computer) or **Project**. A name is required. Click **Save** to finish.
 
 For selections of up to 20 lines, you can also open a path such as `src/app.js:120` with **Preview**. The file opens on your computer. If the file is missing, a **File not found** message appears briefly.
 

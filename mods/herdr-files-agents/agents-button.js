@@ -6,7 +6,7 @@ import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { exec, spaces, focused, checking, theme, window, settings, shared, readTextFile, writeTextFile } from "herdr";
 import { agentsOf, isReady } from "./agents.js";
-import { toolButton } from "./dock.js";
+import { toolButton, patience } from "./dock.js";
 
 /** The room the button takes with its label. */
 export const AGENTS_WIDTH = 92;
@@ -21,19 +21,21 @@ export function machine() {
   return spaces().find((s) => s.active)?.machine ?? null;
 }
 
-export const agentsHost = () => ({ exec, read: readTextFile, write: writeTextFile, windows: window()?.platform === "windows" && !settings()?.wsl });
+/** `calm`: from patience() in dock.js. */
+export const agentsHost = (calm) => ({ exec: calm(exec), read: calm(readTextFile), write: writeTextFile, windows: window()?.platform === "windows" && !settings()?.wsl });
 
 /** Keeps the light up to date while the tab bar lives. */
 export function watchAgents(cx) {
   const state = { agents: null, on: null };
   if (checking()) return state;
+  const calm = patience(cx);
   cx.spawn(async (cx) => {
     for (let key = null, at = 0; ; await cx.sleep(2000)) {
       const on = machine(), now = `${on}\n${shared(CHANGED) ?? ""}`;
       if (now === key && Date.now() - at < EVERY) continue;
       key = now;
       at = Date.now();
-      const agents = await agentsOf(agentsHost(), on).catch(() => null);
+      const agents = await agentsOf(agentsHost(calm), on).catch(() => null);
       Object.assign(state, { agents, on });
       cx.notify();
     }

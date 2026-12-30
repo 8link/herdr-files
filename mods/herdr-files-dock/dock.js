@@ -33,6 +33,22 @@ export const inPanel = () => props()?.docked === true;
 
 export const hidePanel = () => run("layout.hide", { id: PANEL });
 
+/** A machine runs 16 commands at once for all of Herdr and refuses the next one. With `const calm = patience(cx)`, `calm(exec)` is
+ *  `exec` that then tries again until there is room, as nothing was started. The first try is at once. */
+export function patience(cx) {
+  const waiting = [];
+  cx.spawn(async (cx) => { for (;;) { await cx.sleep(300); for (const go of waiting.splice(0)) go(); } });
+  return (what) => async (...args) => {
+    for (const from = Date.now(); ;) {
+      try { return await what(...args); } catch (e) {
+        if (!/execs are running already/.test(String(e?.message ?? e))) throw e;
+        if (Date.now() - from > 40000) throw new Error("Herdr runs too many commands there at once. Try again in a moment.");
+      }
+      await new Promise((go) => waiting.push(go));
+    }
+  };
+}
+
 /** Opens it in the panel. `about`: what it should show, as the window's props; without, it stays as it was. */
 export function openInPanel(mod, about = null) {
   if (about) setShared(askKey(mod), { about, at: Date.now() });

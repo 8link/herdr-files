@@ -25,8 +25,8 @@ export function projectPlace(id) {
   return { on: space.machine ?? null, folder: first?.cwd ?? space.folder.replace(/^~(?=[\\/]|$)[\\/]*/, ""), name: space.name };
 }
 
-/** What project.js works with. */
-export const projectHost = () => ({ exec, read: readTextFile, write: writeTextFile, windows: window()?.platform === "windows" && !settings()?.wsl });
+/** What project.js works with. `calm`: from patience() in dock.js. */
+export const projectHost = (calm) => ({ exec: calm(exec), read: calm(readTextFile), write: writeTextFile, windows: window()?.platform === "windows" && !settings()?.wsl });
 
 /** The one with that address, else the one in use, else one of the shown space. */
 export function targetOf(list, address) {

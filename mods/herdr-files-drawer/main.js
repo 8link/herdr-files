@@ -9,7 +9,7 @@ import { props, closeOverlay, theme, settings, checking, shared, setShared, spac
 import { KINDS, fileOf, newId, isBlank, titleOf, aboutOf, load, update, put, edit, twice, listed, fieldsOf, filled, typed, send } from "./drawer.js";
 import { look, write, rename, remove, fileName, freeName, toFile, pathOf } from "./project.js";
 import { targets, targetOf, insert, projectPlace, projectHost } from "./targets.js";
-import { inPanel, stayInPanel, goesToPanel, hidePanel, panelShows, measured, ROOM, BARE, dockButton, closeButton, titleBar } from "./dock.js";
+import { inPanel, stayInPanel, goesToPanel, hidePanel, panelShows, measured, ROOM, BARE, dockButton, closeButton, titleBar, patience } from "./dock.js";
 
 const MOD = "herdr-files-drawer", SIDE = 268, CHANGED = "herdr-files.drawer-changed", ALL = "*";
 const DISK = { read: (path) => readTextFile(path), write: writeTextFile };
@@ -43,6 +43,8 @@ export default class Drawer extends View {
     this.query = "";
     this.file = null;         // the open item: { id, item, base, name, editor, changed, dirty, isNew }
     this.view = null;         // instead of the list or the item: "spaces", "deleted", "target", "fill"
+    this.trip = null;         // where the open note is to go: { keep, place, space, query }, while view is "carry"
+    this.done = null;         // { text, go }: what `go` shows, as long as `note` is that text
     this.fill = null;         // { how, text, fields: [{ name, input }] }
     this.target = null;       // the chosen terminal's address; null: the one in use
     this.busy = this.error = this.note = null;
@@ -50,6 +52,7 @@ export default class Drawer extends View {
     this.search = InputState.new({ placeholder: "Search" });
     this.search.on("change", (_e, cx) => { this.query = this.search.value(); cx.notify(); });
     if (checking()) return;
+    this.calm = patience(cx);
     if (props()?.save) this.ask(cx, props().save);
     else if (this.docked) stayInPanel(MOD, this, cx);
     else {
@@ -124,7 +127,11 @@ export default class Drawer extends View {
   visit(cx) {
     this.visited = Date.now();
     if (this.kind !== "notes") return Promise.resolve();
-    return Promise.all((this.space === ALL ? spaces().map((s) => s.id) : [this.space]).map((id) => this.lookAt(cx, id)));
+    // A few at a time: with many spaces on one machine there would be no room for other commands there, see patience().
+    const left = this.space === ALL ? spaces().map((s) => s.id) : [this.space];
+    // Each in a task of its own: the `cx` of a click is no good any more once something was awaited.
+    const some = () => new Promise((done) => cx.spawn(async (cx) => { while (left.length) await this.lookAt(cx, left.shift()); done(); }));
+    return Promise.all([some(), some(), some()]);
   }
 
   /** Reads the notes in a space's project: resolves with its entry of `projects`, or null for a space that is not open. */
@@ -139,7 +146,7 @@ export default class Drawer extends View {
     p.at = Date.now();
     const wait = p.wait = (async () => {
       try {
-        const seen = await look(projectHost(), at.on, folder);
+        const seen = await look(projectHost(this.calm), at.on, folder);
         // Not what was there before something was written.
         if (turn === p.turn) {
           Object.assign(p, { on: at.on, root: seen.root, home: seen.home, big: seen.big, error: null });
@@ -173,7 +180,7 @@ export default class Drawer extends View {
     const p = await this.lookAt(cx, space);
     if (!p || p.error || !p.root) throw new Error(p?.error ?? "that space is not open");
     const free = freeName(fileName(name), p.items.map((x) => x.name));
-    await this.touch(cx, space, () => write(projectHost(), p.on, p.root, free, null, toFile(text, null)));
+    await this.touch(cx, space, () => write(projectHost(this.calm), p.on, p.root, free, null, toFile(text, null)));
     return p.items.find((x) => x.name === free) ?? this.inProject(p, space, { name: free, text, raw: toFile(text, null), changed: Date.now() });
   }
 
@@ -181,7 +188,7 @@ export default class Drawer extends View {
     const p = this.projects.get(item.space) ?? (await this.lookAt(cx, item.space));
     const free = freeName(fileName(name), (p?.items ?? []).map((x) => x.name).filter((n) => n !== item.name));
     if (free === item.name) return item;
-    await this.touch(cx, item.space, () => rename(projectHost(), item.on, item.root, item.name, free));
+    await this.touch(cx, item.space, () => rename(projectHost(this.calm), item.on, item.root, item.name, free));
     return { ...item, name: free, auto: UNNAMED.test(free), id: item.id.slice(0, -`${item.name}.md`.length) + `${free}.md` };
   }
 
@@ -195,7 +202,7 @@ export default class Drawer extends View {
     if (name && mine.name !== file.base.name) file.item = await this.renameFile(cx, file.item, name);
     const { item } = file, raw = toFile(mine.text, item.raw);
     if (raw === item.raw) return item;
-    try { await this.touch(cx, space, () => write(projectHost(), item.on, item.root, item.name, item.raw, raw)); }
+    try { await this.touch(cx, space, () => write(projectHost(this.calm), item.on, item.root, item.name, item.raw, raw)); }
     catch (e) {
       if (!e.changed) throw e;
       const there = this.projects.get(space)?.items?.some((x) => x.name === item.name);
@@ -390,7 +397,7 @@ export default class Drawer extends View {
     if (item.place !== "project") return this.change(cx, kind, (items) => edit(items, item.id, { deleted: now }));
     const id = newId();
     await this.change(cx, kind, (items) => { items.push({ id, name: item.name, text: item.text, space: item.space, where: item.where, created: now, changed: item.changed, deleted: now, from: "project" }); });
-    try { await this.touch(cx, item.space, () => remove(projectHost(), item.on, item.root, item.name, item.raw)); }
+    try { await this.touch(cx, item.space, () => remove(projectHost(this.calm), item.on, item.root, item.name, item.raw)); }
     catch (e) {
       await this.change(cx, kind, (items) => { items.splice(items.findIndex((x) => x.id === id), 1); });
       throw e;
@@ -409,13 +416,22 @@ export default class Drawer extends View {
     });
   }
 
+  // Asks where the open note should go. At first that is the other place of the same space.
+  plan(cx) {
+    const { item } = this.file, open = spaces(), query = InputState.new({ placeholder: "Search spaces" });
+    this.trip = { keep: false, place: item.place === "project" ? "computer" : "project", space: open.some((s) => s.id === item.space) ? item.space : shownSpace(), query };
+    query.on("change", (_e, cx) => cx.notify());
+    Object.assign(this, { view: "carry", note: null, error: null });
+    cx.notify();
+  }
+
   // Takes the open note to another place: { place, space }. `keep`: it stays where it is too.
   carry(cx, to, keep) {
     const { file } = this;
     if (this.busy) return;
     cx.spawn(async (cx) => {
       if (!(await this.save(cx)) || this.file !== file || file.isNew) return;
-      const { item } = file, now = Date.now(), name = named(item), where = `${to.place === "project" ? "the project" : "this computer"}${to.space === item.space ? "" : `, space ${this.nameOf(to.space)}`}`;
+      const { item } = file, now = Date.now(), name = named(item), where = `${to.place === "project" ? "Project" : "Local"}${to.space === item.space ? "" : ` in ${this.nameOf(to.space)}`}`;
       Object.assign(this, { busy: keep ? "Copying…" : "Moving…", error: null, note: null, view: null });
       cx.notify();
       try {
@@ -424,16 +440,28 @@ export default class Drawer extends View {
           : await this.change(cx, "notes", (items) => { items.push({ id: newId(), name, text: item.text, space: to.space, where: this.nameOf(to.space), created: item.created ?? now, changed: item.changed ?? now, ...(item.pinned && !keep ? { pinned: true } : {}) }); return items.at(-1); });
         if (!keep) {
           try {
-            if (item.place === "project") await this.touch(cx, item.space, () => remove(projectHost(), item.on, item.root, item.name, item.raw));
+            if (item.place === "project") await this.touch(cx, item.space, () => remove(projectHost(this.calm), item.on, item.root, item.name, item.raw));
             else await this.change(cx, "notes", (items) => { const at = items.findIndex((x) => x.id === item.id); if (at >= 0) items.splice(at, 1); });
           } catch (e) { throw new Error(`it is in both places now, as the old one could not be deleted: ${message(e)}`); }
           if (this.file === file) this.shut();
           if (!this.file && (this.space === ALL || this.space === to.space)) this.open(cx, made, made);
         }
         this.note = keep ? `Copied to ${where}. They are two separate notes now.` : `Moved to ${where}.`;
+        if (this.file?.id !== made.id) this.done = { text: this.note, go: { id: made.id, space: to.space } };
       } catch (e) { this.error = `Not ${keep ? "copied" : "moved"}: ${message(e)}`; }
       this.busy = null;
       cx.notify();
+    });
+  }
+
+  // Opens a note that went elsewhere.
+  show(cx, { id, space }) {
+    this.leave(cx, (cx) => {
+      Object.assign(this, { kind: "notes", view: null, note: null, place: "all" });
+      if (this.space !== ALL) this.space = space;
+      const found = this.find(id);
+      if (found) this.open(cx, found, found);
+      this.visit(cx);
     });
   }
 
@@ -565,7 +593,7 @@ export default class Drawer extends View {
     // Where a note is.
     const own = (x) => x.place === "project";
     const badge = (x) => h_flex().id(`badge-${x.id}`).h(17).px(5).gap(4).flex_none().items_center().rounded(5).bg(own(x) ? `${t.ansi4}1f` : t.hover).text_size(10.5).text_color(own(x) ? t.ansi4 : t.muted)
-      .tooltip(own(x) ? `In the project${x.on ? ` on ${x.on}` : ""}: ${this.short(x)}` : "In Herdr on this computer")
+      .tooltip(own(x) ? `In the project${x.on ? ` on ${x.on}` : ""}: ${this.short(x)}` : "Only in Herdr, on this computer")
       .child(glyph(own(x) ? "project" : "computer", 11, own(x) ? t.ansi4 : t.muted)).child(own(x) ? "Project" : "Local");
     const places = (at, onPick) => this.places(at, onPick, hold);
     const line = (x) => row(`item-${x.id}`, file?.id === x.id, (cx) => { if (file?.id !== x.id) this.leave(cx, (cx) => { const now = this.find(x.id); if (now) this.open(cx, now, now); }); })
@@ -575,13 +603,13 @@ export default class Drawer extends View {
           .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child((kind === "notes" && this.space === ALL ? [this.nameOf(x.space), aboutOf({ ...x, name: named(x) })].filter(Boolean).join("  ·  ") : aboutOf({ ...x, name: named(x) }) || " ")))));
     const goneLine = (x) => h_flex().id(`gone-${x.id}`).flex_none().px(8).py(6).gap(8).items_center()
       .child(v_flex().flex_1().min_w(0).child(div().truncate().child(titleOf(x))).child(div().truncate().text_size(12).text_color(t.muted).child(`Deleted ${when(x.deleted)}${x.from ? ", was in the project" : ""}`)))
-      .child(button(`restore-${x.id}`, "Restore", true, false, (cx) => this.act(cx, (all) => { edit(all, x.id, { deleted: null }); }, () => { if (lost === 1) this.view = null; if (x.from) this.note = "It is on this computer now. Move or copy… takes it back to the project."; })));
+      .child(button(`restore-${x.id}`, "Restore", true, false, (cx) => this.act(cx, (all) => { edit(all, x.id, { deleted: null }); }, () => { if (lost === 1) this.view = null; if (x.from) this.note = "It is a Local note now. Move to Project takes it back."; })));
 
-    const empty = this.query ? "Nothing found." : gone ? "Nothing here." : kind === "notes" ? (this.place === "project" ? "No notes in this project. To put one there, choose The project when you make it: its folder .notes is made then, and agents can read it." : "No notes in this space yet. New makes one. Everything is saved while you type.")
+    const empty = this.query ? "Nothing found." : gone ? "Nothing here." : kind === "notes" ? (this.place === "project" ? "No notes in this project. To put one there, choose Project when you make it: its folder .notes is made then, and agents can read it." : `No notes ${this.space === ALL ? "" : "in this space "}yet. New makes one. Everything is saved while you type.`)
       : "Keep the prompts you use again and again here. New makes one. {{file}} in a prompt is a field: you are asked for it each time.";
     const troubles = () => {
       const some = (this.space === ALL ? [...this.projects.entries()] : [[this.space, this.projects.get(this.space)]]).filter(([, p]) => p);
-      if (some.length === 1 && !some[0][1].items && !some[0][1].error) return ["Looking in the project…"];
+      if (kind === "notes" && some.some(([, p]) => !p.items && !p.error)) return [this.space === ALL ? "Looking in the projects…" : "Looking in the project…"];
       return some.flatMap(([id, p]) => [...(p.error ? [`The project of ${this.nameOf(id)} can't be read: ${p.error}`] : []), ...(p.big ? [`${p.big} longer than 90 KB in the project of ${this.nameOf(id)}, not shown.`] : [])]);
     };
     const listPane = (full) => v_flex().flex_none().gap(8).p(full ? 0 : 8).when(full, (el) => el.w_full().h_full()).when(!full, (el) => el.w(SIDE).h_full().border_r_1().border_color(t.border))
@@ -609,7 +637,7 @@ export default class Drawer extends View {
       const one = (id, name, count) => row(`space-${id}`, id === this.space, (cx) => { this.space = id; this.view = null; this.visit(cx); cx.notify(); })
         .child(div().flex_1().min_w(0).truncate().child(name)).child(quiet(String(count)));
       return v_flex().size_full().gap(6).child(h_flex().flex_none().gap(6).items_center().child(small("spaces-back", "back", "Back", (cx) => { this.view = null; cx.notify(); })).child("Whose notes to show"))
-        .child(scroll("drawer-spaces").child(one(ALL, "All spaces", all.length)).children(open.map((s) => one(s.id, s.machine ? `${s.name}  ·  ${s.machine}` : s.name, this.notesOf(s.id).length)))
+        .child(scroll("drawer-spaces").child(one(ALL, "All spaces", open.every((s) => this.projects.get(s.id)?.items) ? all.length : "")).children(open.map((s) => one(s.id, s.machine ? `${s.name}  ·  ${s.machine}` : s.name, this.notesOf(s.id).length || (this.projects.get(s.id)?.items ? 0 : ""))))
           .when(closed.length > 0, (el) => el.child(heading("Not open now")).children(closed.map((id) => one(id, this.nameOf(id), notes.filter((x) => x.space === id).length)))));
     };
 
@@ -628,6 +656,7 @@ export default class Drawer extends View {
       .child(h_flex().flex_none().gap(8).justify_end().child(button("fill-cancel", "Cancel", true, false, (cx) => { this.unfill(); cx.notify(); }))
         .child(button("fill-go", { copy: "Copy", insert: "Insert", send: "Send" }[this.fill.how], true, true, (cx) => this.fillIn(cx))));
 
+    const link = (id, label, tip, onClick) => hold(div().id(id)).flex_none().text_color(t.accent).tooltip(tip).when(idle, (el) => el.cursor_pointer().on_click((_e, cx) => onClick(cx))).when(!idle, (el) => el.opacity(0.45)).child(label);
     const filePane = () => {
       const { item } = file, saved = file.dirty ? (file.failed ? "Not saved" : "Saving…") : file.isNew ? "" : `Saved ${when(file.item.changed ?? 0)}`;
       return v_flex().size_full().gap(8)
@@ -640,8 +669,9 @@ export default class Drawer extends View {
           .child(small("item-delete", "trash", "Delete", (cx) => this.remove(cx))))
         .when(kind === "notes", (el) => el.child(h_flex().flex_none().gap(8).items_center().text_size(12)
           .children(file.isNew ? [places(own(item) ? "project" : "computer", (id) => { file.item = { ...item, place: id }; })]
-            : [badge(item), div().flex_1().min_w(0).truncate().text_color(t.dim).child(own(item) ? this.short(item) : "Only in Herdr, on this computer"),
-              hold(div().id("item-carry")).flex_none().text_color(t.accent).cursor_pointer().tooltip("To the project or this computer, also of another space").on_click((_e, cx) => { this.view = "carry"; cx.notify(); }).child("Move or copy…")])))
+            : [badge(item), div().flex_1().min_w(0).truncate().text_color(t.dim).child(narrow ? "" : own(item) ? this.short(item) : "Only in Herdr, on this computer"),
+              ...(spaces().some((s) => s.id === item.space) ? [link("item-move", own(item) ? "Move to Local" : "Move to Project", own(item) ? "Off the project, into Herdr on this computer" : "Into the folder .notes of this project, where agents can read and change it", (cx) => this.carry(cx, { place: own(item) ? "computer" : "project", space: item.space }, false))] : []),
+              link("item-carry", "Copy, or another space…", "Choose where it should go", (cx) => this.plan(cx))])))
         .child(hold(div().id("item-body")).flex_1().min_h(0).rounded(9).border_1().border_color(t.border).bg(t.background).overflow_hidden().child(Editor.new(file.editor).size_full().text_color(t.foreground)))
         .child(h_flex().flex_none().gap(8).items_center().child(div().flex_none().text_size(12).text_color(file.failed ? t.ansi1 : t.dim).child(saved || " ")).child(div().flex_1())
           .when(file.failed, (el) => el.child(hold(div().id("item-discard")).flex_none().text_size(12).text_color(t.accent).cursor_pointer().on_click((_e, cx) => { this.shut(); this.error = null; cx.notify(); }).child("Discard my changes"))))
@@ -655,16 +685,33 @@ export default class Drawer extends View {
             .child(button("item-send", "Send", idle && Boolean(target?.agent), Boolean(target?.agent), (cx) => this.use(cx, "send"), target && !target.agent ? "Only to an AI agent: a terminal would run it as commands" : "Put it in and press Enter"))));
     };
 
-    // Both places in every open space, the shown one first.
     const carryPane = () => {
-      const { item } = file, at = own(item) ? "project" : "computer", here = shownSpace();
-      const open = [...spaces()].sort((a, b) => (b.id === here) - (a.id === here));
-      return v_flex().size_full().gap(6).child(h_flex().flex_none().gap(6).items_center().child(small("carry-back", "back", "Back", (cx) => { this.view = null; cx.notify(); })).child(div().flex_1().min_w(0).truncate().child(`Move or copy “${titleOf({ ...item, name: named(item) })}” to`)))
-        .child(scroll("drawer-carry").children(open.flatMap((s) => [heading(s.machine ? `${s.name}  ·  ${s.machine}` : s.name),
-          ...[["computer", "This computer"], ["project", "The project"]].map(([place, label]) => h_flex().id(`carry-${place}-${s.id}`).flex_none().h(38).px(8).gap(8).items_center()
-            .child(glyph(place, 15, place === "project" ? t.ansi4 : t.muted)).child(div().flex_1().min_w(0).truncate().child(label))
-            .children(place === at && s.id === item.space ? [quiet("It is here")] : [button(`copy-${place}-${s.id}`, "Copy", idle, false, (cx) => this.carry(cx, { place, space: s.id }, true)), button(`move-${place}-${s.id}`, "Move", idle, false, (cx) => this.carry(cx, { place, space: s.id }, false))]))]))
-          .child(div().px(8).pt(8).child(quiet("In the project it is a file in the folder .notes: agents there can read and change it, and so can others who use the folder. Git doesn't see it. On this computer only you have it."))));
+      const { item } = file, { trip } = this, open = spaces(), find = trip.query.value().trim().toLowerCase(), label = (s) => (s.machine ? `${s.name}  ·  ${s.machine}` : s.name);
+      const at = own(item) ? "project" : "computer", to = open.find((s) => s.id === trip.space), same = trip.place === at && trip.space === item.space, root = this.projects.get(trip.space);
+      // Its own space first, the others as in the sidebar.
+      const some = [...open].sort((a, b) => (b.id === item.space) - (a.id === item.space)).filter((s) => !find || label(s).toLowerCase().includes(find));
+      const pick = (id, options, now, set) => h_flex().flex_none().p(2).gap(2).rounded(8).bg(t.hover).children(options.map(([value, text, icon]) => hold(h_flex().id(`${id}-${value}`)).h(26).px(12).gap(6).items_center().rounded(6)
+        .when(value === now, (el) => el.bg(t.popover).border_1().border_color(t.input)).when(value !== now, (el) => el.text_color(t.muted).cursor_pointer().on_click((_e, cx) => { set(value); cx.notify(); }))
+        .children(icon ? [glyph(icon, 13, value === now ? t.foreground : t.muted)] : []).child(text)));
+      const step = (text, el) => h_flex().flex_none().gap(10).items_center().child(div().w(narrow ? 44 : 56).flex_none().text_size(12).text_color(t.muted).child(text)).child(el);
+      const says = same ? "It is there already. Choose another space or place."
+        : trip.place === "computer" ? `Only in Herdr on this computer, with the notes of ${to?.name ?? ""}.`
+          : root?.error ? `That project can't be read: ${root.error}`
+            : `A file in ${root?.root ? this.short({ root: root.root, name: "", space: trip.space }).replace(/[\\/][^\\/]*$/, "") : `.notes of ${to?.name ?? "the project"}`}. Agents there can read and change it.`;
+      const go = idle && !same && Boolean(to);
+      return v_flex().size_full().gap(10)
+        .child(h_flex().flex_none().gap(6).items_center().child(small("carry-back", "back", "Back to the note", (cx) => { this.view = null; cx.notify(); }))
+          .child(div().flex_1().min_w(0).truncate().font_semibold().child(titleOf({ ...item, name: named(item) }))).child(badge(item)))
+        .child(step("Do", pick("trip-do", [["move", "Move"], ["copy", "Copy"]], trip.keep ? "copy" : "move", (x) => { trip.keep = x === "copy"; })))
+        .child(step("To", pick("trip-to", [["computer", "Local", "computer"], ["project", "Project", "project"]], trip.place, (x) => { trip.place = x; })))
+        .child(h_flex().flex_1().min_h(0).gap(10).items_start().child(div().w(narrow ? 44 : 56).pt(7).flex_none().text_size(12).text_color(t.muted).child("Space"))
+          .child(v_flex().flex_1().min_w(0).h_full().rounded(8).border_1().border_color(t.border).p(4).gap(4)
+            .when(open.length > 7, (el) => el.child(hold(div().id("trip-search")).flex_none().child(field(trip.query).h(28))))
+            .child(scroll("drawer-carry").children(some.map((s) => row(`trip-${s.id}`, s.id === trip.space, (cx) => { trip.space = s.id; cx.spawn((cx) => this.lookAt(cx, s.id)); cx.notify(); })
+              .child(div().flex_1().min_w(0).truncate().child(label(s))).children(s.id === item.space ? [quiet("now here")] : [])))
+              .when(!some.length, (el) => el.child(div().p(8).child(quiet("Nothing found.")))))))
+        .child(h_flex().flex_none().gap(10).items_center().child(div().flex_1().min_w(0).text_size(12).text_color(same ? t.dim : t.muted).child(says))
+          .child(button("trip-go", trip.keep ? "Copy" : "Move", go, true, (cx) => this.carry(cx, { place: trip.place, space: trip.space }, trip.keep))));
     };
 
     const inside = this.view === "carry" && file ? carryPane : this.view === "spaces" ? spacesPane : this.view === "target" ? targetPane : this.view === "fill" ? fillPane : null;
@@ -675,6 +722,8 @@ export default class Drawer extends View {
         .child(div().flex_1().min_w(0).h_full().p(10).child(inside && this.view !== "spaces" ? inside() : file ? filePane() : hint()));
     const says = this.error ?? this.busy ?? this.note;
     const told = () => div().flex_none().text_size(12).text_color(this.error ? t.ansi1 : this.busy ? t.dim : t.ansi2).child(says ?? " ");
+    // What went to another space is one click away.
+    const after = !this.error && !this.busy && this.done && this.done.text === this.note ? [link("done-show", "Show it", "Open it where it is now", (cx) => this.show(cx, this.done.go))] : [];
     const shutWindow = (cx) => (docked ? this.leaveHidden(cx) : this.leave(cx, () => closeOverlay(props().overlay)));
     const frame = (el) => (docked ? measured(el, this) : el.w(width).h(height).flex_none().bg(t.popover));
     return frame(v_flex().id("herdr-files-drawer-window")).track_focus(this.handle).p(pad).gap(10).text_size(13).text_color(t.foreground)
@@ -692,9 +741,9 @@ export default class Drawer extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(docked ? 14 : 15).font_semibold().child("Drawer"))
         .children([dockButton(MOD, () => this.about(), this.wait, bare), closeButton("drawer-close", shutWindow, bare)].filter(Boolean)))
       // Up here it does not move the buttons.
-      .child(narrow ? tabs : h_flex().flex_none().gap(12).items_center().child(tabs).child(told().flex_1().min_w(0).truncate().text_right()))
+      .child(narrow ? tabs : h_flex().flex_none().gap(12).items_center().child(tabs).child(told().flex_1().min_w(0).truncate().text_right()).children(after))
       .child(body)
-      .when(narrow && Boolean(says), (el) => el.child(told()));
+      .when(narrow && Boolean(says), (el) => el.child(h_flex().flex_none().gap(8).items_center().child(told().flex_1().min_w(0)).children(after)));
   }
 
   // The path of a note in a project, from the home folder where it is in there.
@@ -706,9 +755,9 @@ export default class Drawer extends View {
   // Chooses where a new note goes.
   places(at, onPick, hold) {
     const t = theme(), error = this.projects.get(this.space === ALL ? shownSpace() : this.space)?.error;
-    return h_flex().flex_none().gap(4).items_center().text_size(12).child(div().text_color(t.muted).child("Keep it in")).children([["computer", "Herdr, on this computer"], ["project", "The project"]].map(([id, label]) => {
+    return h_flex().flex_none().gap(4).items_center().text_size(12).child(div().text_color(t.muted).child("Keep it in")).children([["computer", "Local"], ["project", "Project"]].map(([id, label]) => {
       const no = id === "project" && Boolean(error);
-      return hold(h_flex().id(`keep-${id}`)).h(24).px(8).gap(5).items_center().rounded(6).tooltip(no ? error : id === "project" ? "A file in its folder .notes, where agents can read and change it too" : "Only you have it")
+      return hold(h_flex().id(`keep-${id}`)).h(24).px(8).gap(5).items_center().rounded(6).tooltip(no ? error : id === "project" ? "A file in its folder .notes, where agents can read and change it too" : "Only in Herdr, on this computer")
         .when(id === at, (el) => el.bg(t.selected)).when(id !== at, (el) => el.text_color(t.muted)).when(no, (el) => el.opacity(0.45))
         .when(!no && id !== at, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { onPick(id); cx.notify(); }))
         .child(svg(`mods/${MOD}/${id}.svg`).size(12).flex_none().text_color(t.muted)).child(label);

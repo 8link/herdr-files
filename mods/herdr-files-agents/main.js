@@ -10,7 +10,7 @@ import { connect, disconnect, isReady, hasRule, save, canSave, RULE } from "./ag
 import { inventory, sessionsOf } from "./inventory.js";
 import { usageOf, tellsUsage, until } from "./usage.js";
 import { machine, agentsHost, CHANGED } from "./agents-button.js";
-import { inPanel, stayInPanel, goesToPanel, hidePanel, measured, ROOM, BARE, dockButton, closeButton, refreshButton, titleBar } from "./dock.js";
+import { inPanel, stayInPanel, goesToPanel, hidePanel, measured, ROOM, BARE, dockButton, closeButton, refreshButton, titleBar, patience } from "./dock.js";
 
 const MONO = "Geist Mono", SIDE = 272;
 // What the agents said last: opening the window again within a minute does not ask again.
@@ -35,6 +35,7 @@ export default class Agents extends View {
     this.tab = "instructions";
     this.reset();
     if (checking()) return;
+    this.calm = patience(cx);
     if (this.docked) return stayInPanel("herdr-files-agents", this, cx);
     if (this.moved = goesToPanel("herdr-files-agents", cx)) return;
     this.handle.focus();
@@ -70,7 +71,7 @@ export default class Agents extends View {
 
   // Asks each agent for its limits, all at once. The window does not wait for it.
   ask(cx, again) {
-    const host = agentsHost();
+    const host = agentsHost(this.calm);
     for (const a of this.found?.agents ?? []) {
       const key = `${this.on ?? ""}|${a.id}`, was = USAGE.get(key);
       if (!tellsUsage(a.key) || !a.program || (was?.busy && was.by === this) || (!again && was && !was.busy && Date.now() - was.at < FRESH)) continue;
@@ -96,7 +97,7 @@ export default class Agents extends View {
       const failed = (e) => { this.error ??= message(e); };
       let note = null;
       try { if (action) note = await action(); } catch (e) { failed(e); }
-      try { this.found = await inventory(agentsHost(), this.on, this.cwd); } catch (e) { failed(e); }
+      try { this.found = await inventory(agentsHost(this.calm), this.on, this.cwd); } catch (e) { failed(e); }
       if (!this.error) this.note = note ?? null;
       this.at ??= this.missing ? "links" : this.found?.agents[0]?.id ?? null;
       this.busy = null;
@@ -110,14 +111,14 @@ export default class Agents extends View {
 
   connect(cx) {
     this.work(cx, "Connecting…", async () => {
-      try { await connect(agentsHost(), this.on); } finally { setShared(CHANGED, Date.now()); }
+      try { await connect(agentsHost(this.calm), this.on); } finally { setShared(CHANGED, Date.now()); }
       return "Done. Agents read this when they start, so it holds for those you start from now on.";
     });
   }
 
   disconnect(cx) {
     this.work(cx, "Removing…", async () => {
-      try { await disconnect(agentsHost(), this.on); } finally { setShared(CHANGED, Date.now()); }
+      try { await disconnect(agentsHost(this.calm), this.on); } finally { setShared(CHANGED, Date.now()); }
       return "The instructions are removed.";
     });
   }
@@ -138,7 +139,7 @@ export default class Agents extends View {
       try {
         // The installer replaces this window's code, and what is typed meanwhile would be lost.
         if (!fixed && Math.abs(Date.now() - (shared("herdr-files.updating") || 0)) < 60000) throw new Error("herdr-files is being updated. Try again in a minute.");
-        const host = agentsHost(), text = await host.read(path, { on: this.on });
+        const host = agentsHost(this.calm), text = await host.read(path, { on: this.on });
         if (text === null && !make) throw new Error(`${this.short(path)} is not there any more`);
         const old = text ?? undefined, bom = old?.startsWith("\ufeff") ?? false, crlf = old?.includes("\r\n") ?? false;
         const first = (bom ? old.slice(1) : old ?? "").replaceAll("\r\n", "\n"), long = !canSave(host, this.on, old ?? "");
@@ -173,7 +174,7 @@ export default class Agents extends View {
     cx.spawn(async (cx) => {
       try {
         const value = file.editor.value(), text = (file.bom ? "\ufeff" : "") + (file.crlf ? value.replaceAll("\r\n", "\n").replaceAll("\n", "\r\n") : value);
-        const host = agentsHost();
+        const host = agentsHost(this.calm);
         if (over) file.old = (await host.read(file.path, { on: this.on })) ?? undefined;
         const kept = await save(host, this.on, file.path, file.old, text, true);
         Object.assign(file, { old: text, first: value, dirty: file.editor.value() !== value, asking: false, clash: false });

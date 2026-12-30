@@ -9,7 +9,7 @@ import { props, closeOverlay, theme, settings, checking, spaces } from "herdr";
 import { diskOf, disksOf, measure, inside, projectFolder, sizeText, isLow } from "./disk.js";
 import { diskHost } from "./disk-button.js";
 import { workspace } from "./workspace.js";
-import { inPanel, stayInPanel, goesToPanel, openTool, hidePanel, measured, ROOM, NARROW, BARE, dockButton, closeButton, titleBar } from "./dock.js";
+import { inPanel, stayInPanel, goesToPanel, openTool, hidePanel, measured, ROOM, NARROW, BARE, dockButton, closeButton, titleBar, patience } from "./dock.js";
 
 const message = (e) => String(e?.message ?? e);
 // What was measured, by machine and folder: { found, at }. Kept while Herdr runs, as it took time.
@@ -23,6 +23,7 @@ export default class DiskSpace extends View {
     this.room = ROOM;      // the size of the panel, when docked
     this.reset();
     if (checking()) return;
+    this.calm = patience(cx);
     if (this.docked) return stayInPanel("herdr-files-disk", this, cx);
     if (this.moved = goesToPanel("herdr-files-disk", cx)) return;
     this.handle.focus();
@@ -54,7 +55,7 @@ export default class DiskSpace extends View {
     if (chosen !== undefined) Object.assign(this, { chosen, inner: inner ?? "" });
     this.readDisks(cx);
     cx.spawn(async (cx) => {
-      const project = await projectFolder(diskHost(), place.on, place.folder);
+      const project = await projectFolder(diskHost(this.calm), place.on, place.folder);
       if (this.place !== place) return;
       this.project = project;
       this.chosen ??= project;
@@ -67,10 +68,10 @@ export default class DiskSpace extends View {
     cx.spawn(async (cx) => {
       try {
         // The workspace's own may be one that `disksOf` leaves out, or a share that hangs the others.
-        const own = await diskOf(diskHost(), on, folder).catch(() => null);
+        const own = await diskOf(diskHost(this.calm), on, folder).catch(() => null);
         if (this.place !== place) return;
         if (own && !this.disks) { this.disks = [own]; cx.notify(); }
-        const all = await disksOf(diskHost(), on);
+        const all = await disksOf(diskHost(this.calm), on);
         if (this.place !== place) return;
         this.own = own?.name ?? null;
         this.disks = own && !all.some((d) => d.name === own.name) ? [own, ...all] : all;
@@ -96,7 +97,7 @@ export default class DiskSpace extends View {
     this.readDisks(cx);
     cx.spawn(async (cx) => {
       try {
-        known.set(this.key(folder), { found: await measure(diskHost(), on, folder), at: Date.now() });
+        known.set(this.key(folder), { found: await measure(diskHost(this.calm), on, folder), at: Date.now() });
         if (this.chosen === folder) this.inner = "";
       } catch (e) { this.error = `${folder}: ${message(e)}`; }
       this.busy = null;
@@ -111,7 +112,7 @@ export default class DiskSpace extends View {
     const width = docked ? this.room.width : Math.min(600, view.width / zoom - 24), height = Math.min(680, view.height / zoom - 24);
     const narrow = docked && width < NARROW, bare = docked && width < BARE, pad = docked ? 12 : 16, wait = this.busy !== null ? "Wait until it is calculated" : null;
     const length = narrow ? 60 : 120, close = () => (docked ? hidePanel() : closeOverlay(props().overlay));
-    const windows = !place?.on && diskHost().windows;
+    const windows = !place?.on && diskHost((x) => x).windows;
     const hold = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
     const button = (id, label, enabled, primary, onClick) =>
       hold(h_flex().id(id)).h(32).px(14).flex_none().items_center().rounded(8).border_1()
