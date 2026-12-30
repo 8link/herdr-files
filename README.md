@@ -4,6 +4,8 @@
 
 They work with the project and machine of the terminal you are in, on your own computer or on a server over SSH.
 
+![Transfer with two panels: a folder is dragged to the server, then a photo is moved back with the right button](docs/demo.gif)
+
 | Tool | What it does |
 | --- | --- |
 | 📁 **[Transfer](#transfer-files-here-and-on-the-server)** | Browse, send, download, rename and delete files and whole folders. |
@@ -136,8 +138,8 @@ For remote transfers, add a **Linux or macOS** machine to Herdr over SSH. You ne
 | Herdr app | Installer | Tested |
 | --- | --- | --- |
 | Linux | `install.sh` | Both transfer directions and both installers with Herdr 0.1.21, including PowerShell 7 |
-| Windows | `install.ps1` | Installer, updates, windows and copying in both directions on a GitHub Actions machine |
-| Windows with WSL terminals | `install.ps1` on Windows | Not tried yet |
+| Windows | `install.ps1` | In daily use. Also checked on a GitHub Actions machine: installer, updates, windows, copying and moving to and from a server and between disks |
+| Windows with WSL terminals | `install.ps1` on Windows | Used by the author |
 | Linux inside WSL (WSLg) | `install.sh` inside WSL | Not tried yet |
 | macOS | `install.sh` | Not tried yet |
 
