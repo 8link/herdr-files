@@ -4,10 +4,10 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
-import { claudeUsage, claudeTime, codexUsage, grokUsage, hermesUsage, usageOf, tellsUsage, until, lastDays, countText } from "../mods/herdr-files-agents/usage.js";
+import { claudeUsage, claudeTime, codexUsage, grokUsage, hermesUsage, usageOf, tellsUsage, until, passed, lastDays, countText } from "../mods/herdr-files-agents/usage.js";
 
 const run = (cmd, args, env) => new Promise((resolve, reject) => execFile(cmd, args, { env, maxBuffer: 1e8 }, (e, stdout, stderr) => (e && typeof e.code !== "number" ? reject(e) : resolve({ code: e?.code ?? 0, stdout, stderr }))));
-const now = Date.UTC(2026, 11, 29, 17);
+const now = Date.UTC(2026, 11, 29, 17), H = 3600000;
 
 test("reads Claude Code's limits", () => {
   assert.equal(claudeTime("Dec 29, 8:40pm", now), Date.UTC(2026, 11, 29, 20, 40));
@@ -15,9 +15,9 @@ test("reads Claude Code's limits", () => {
   assert.equal(claudeTime("Jan 1, 12am", now), Date.UTC(2027, 0, 1));
   assert.equal(claudeTime("tomorrow", now), null);
   assert.deepEqual(claudeUsage("Warning: x\nYou are using it\n\nCurrent session: 4% used · 1h 9m of 5h · resets Dec 29, 8:40pm (UTC)\nCurrent week (all models): 27% used · day 2 of 7 · resets Jan 4, 11am (Europe/Warsaw)\nCurrent week (Opus): 0% used\n\nLast 24h\n  99%  Review", now).limits, [
-    { name: "5 hours", used: 4, resets: Date.UTC(2026, 11, 29, 20, 40), says: null },
-    { name: "Week", used: 27, resets: null, says: "resets Jan 4, 11am (Europe/Warsaw)" },
-    { name: "Week, Opus", used: 0, resets: null, says: null }]);
+    { name: "5 hours", used: 4, resets: Date.UTC(2026, 11, 29, 20, 40), says: null, lasts: 5 * H },
+    { name: "Week", used: 27, resets: null, says: "resets Jan 4, 11am (Europe/Warsaw)", lasts: 168 * H },
+    { name: "Week, Opus", used: 0, resets: null, says: null, lasts: 168 * H }]);
   assert.deepEqual(claudeUsage("Current session: 4% used\n\nWhat's contributing to your usage?\nApproximate\n\nLast 24h · 3 sessions\n  90%  Review\n  Top skills: /x 2%\n").more,
     [{ title: "Approximate", lines: [] }, { title: "Last 24h · 3 sessions", lines: ["90%  Review", "Top skills: /x 2%"] }]);
   assert.throws(() => claudeUsage("Not logged in · Please run /login"), /Not logged in/);
@@ -26,14 +26,16 @@ test("reads Claude Code's limits", () => {
 test("reads the limits of Codex, Grok and Hermes", () => {
   const codex = { primary: { usedPercent: 3, windowDurationMins: 300, resetsAt: 100 }, secondary: { usedPercent: 9, windowDurationMins: 10080, resetsAt: 200 }, planType: "plus" };
   assert.deepEqual(codexUsage(`{"id":1,"result":{}}\n${JSON.stringify({ id: 2, result: { rateLimits: codex, rateLimitsByLimitId: { codex } } })}`),
-    { plan: "plus", limits: [{ name: "5 hours", used: 3, resets: 100000, says: null }, { name: "Week", used: 9, resets: 200000, says: null }], more: [], tokens: null });
+    { plan: "plus", limits: [{ name: "5 hours", used: 3, resets: 100000, says: null, lasts: 5 * H }, { name: "Week", used: 9, resets: 200000, says: null, lasts: 168 * H }], more: [], tokens: null });
   assert.throws(() => codexUsage('{"id":2,"error":{"message":"log in first"}}'), /log in first/);
   assert.throws(() => codexUsage('{"id":2,"result":{"rateLimits":{"primary":{}}}}'), /no percentage/);
-  assert.deepEqual(grokUsage('{"id":2,"result":{"config":{"creditUsagePercent":61.0,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","end":"2026-12-31T06:48:57.322+00:00"}},"subscription_tier":"SuperGrok"}}'),
-    { plan: "SuperGrok", limits: [{ name: "Week", used: 61, resets: Date.UTC(2026, 11, 31, 6, 48, 57, 322), says: null }], more: [] });
+  assert.deepEqual(grokUsage('{"id":2,"result":{"config":{"creditUsagePercent":61.0,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-12-24T06:48:57.322+00:00","end":"2026-12-31T06:48:57.322+00:00"}},"subscription_tier":"SuperGrok"}}'),
+    { plan: "SuperGrok", limits: [{ name: "Week", used: 61, resets: Date.UTC(2026, 11, 31, 6, 48, 57, 322), says: null, lasts: 168 * H }], more: [] });
   assert.deepEqual(hermesUsage('{"provider":"p","plan":null,"windows":[{"label":"Monthly","used_percent":75.0,"resets_at":"2027-01-02T20:38:40+00:00","detail":null}],"unavailable_reason":null}'),
-    { plan: "p", limits: [{ name: "Monthly", used: 75, resets: Date.UTC(2027, 0, 2, 20, 38, 40), says: null }], more: [] });
+    { plan: "p", limits: [{ name: "Monthly", used: 75, resets: Date.UTC(2027, 0, 2, 20, 38, 40), says: null, lasts: 31 * 24 * H }], more: [] });
   assert.throws(() => hermesUsage('{"windows":[],"unavailable_reason":"no key"}'), /no key/);
+  assert.deepEqual([["Rolling window", "opencode-go"], ["Rolling window", "x"], ["Current session", "x"], ["Weekly", "x"]].map(([label, provider]) => hermesUsage(JSON.stringify({ provider, windows: [{ label, used_percent: 1 }] })).limits[0].lasts), [5 * H, null, 5 * H, 168 * H]);
+  assert.deepEqual([[now + H, 5 * H], [now + 9 * H, 5 * H], [now - H, 5 * H], [now, null], [null, H]].map(([resets, lasts]) => passed({ resets, lasts }, now)), [0.8, 0, 1, null, null]);
   assert.match(until(now + 59 * 3600000, now), /^in 2 d 11 h \(\w{3}, \w{3} \d+, \d+:\d\d\)$/);
 });
 

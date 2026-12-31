@@ -24,7 +24,7 @@ Skills and hooks that come with Codex plugins are not shown.
 
 **Usage** at the top of the window shows everything the agents tell about their usage, one below the other. Press it again to go back.
 
-- **Limits**: how much is used and when they reset.
+- **Limits**: how much is used and when they reset. The green circle fills up as the reset comes closer. It is left out where the length of the period is not known.
 - **Claude Code**: also what the last 24 hours and 7 days went to, in its own words and from this machine only.
 - **Codex**: also its tokens: today, 7 days, 30 days, in total, and a bar for each of the last 30 days. It needs a version of Codex that counts them. Days are in UTC.
 

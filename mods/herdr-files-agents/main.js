@@ -3,12 +3,12 @@
 // edited here. Props (optional): { machine: null for this computer, folder }, for another place than the shown terminal's. Nothing is changed before a button is pressed.
 // With `docked` it is the copy in Herdr's right panel, which changes with the shown space.
 
-import { View, div, svg, image } from "gpui-kit";
+import { View, div, svg, image, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
 import { props, closeOverlay, theme, checking, shared, setShared, focused, terminals } from "herdr";
 import { connect, disconnect, isReady, hasRule, save, canSave, RULE } from "./agents.js";
 import { inventory, sessionsOf } from "./inventory.js";
-import { usageOf, tellsUsage, until, lastDays, countText } from "./usage.js";
+import { usageOf, tellsUsage, until, passed, lastDays, countText } from "./usage.js";
 import { machine, agentsHost, CHANGED } from "./agents-button.js";
 import { inPanel, stayInPanel, passedOn, keepWindow, gone, hidePanel, panelShows, measured, sizeOf, resizable, ROOM, BARE, dockButton, headButton, closeButton, refreshButton, titleBar, patience } from "./dock.js";
 
@@ -21,9 +21,19 @@ const USAGE = new Map(), FRESH = 60000;
 // How often an open window asks by itself, in minutes. 0: never.
 const EVERY = "herdr-files.agents.every", TIMES = [[0, "Off"], [5, "5 minutes"], [10, "10 minutes"], [30, "30 minutes"], [60, "1 hour"]];
 const every = () => { const saved = shared(EVERY); return TIMES.some(([n]) => n === saved) ? saved : 10; };
+const GROW = 700;
 const clock = (at) => { const d = new Date(at); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; };
 const message = (e) => String(e?.message ?? e);
 const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+// A circle filled clockwise from the top, `part` of 1.
+function ring(size, part, color, rest) {
+  const at = (to) => { const turn = to * 2 * Math.PI; return [`${(50 + 38 * Math.sin(turn)).toFixed(2)}%`, `${(50 - 38 * Math.cos(turn)).toFixed(2)}%`]; };
+  // In halves: an arc that ends where it starts is not drawn.
+  const arc = (to) => [Math.min(to, 0.5), to].filter((x, i) => !i || x > 0.5).reduce((path, x) => path.arc_to("38%", "38%", 0, false, true, ...at(x)), PathBuilder.stroke(2.5).move_to(...at(0))).build();
+  const draw = (to, color) => globalThis.window.paint_path(arc(to), color).absolute().top(0).left(0).size_full();
+  return div().relative().size(size).flex_none().child(draw(1, rest)).when(part > 0.005, (el) => el.child(draw(part, color)));
+}
 
 function about(a) {
   if (a.server === "on") return ["All its terminals share one background server, so Herdr takes them for a single one.", "Messages and helpers then belong to the wrong terminal."];
@@ -40,6 +50,7 @@ export default class Agents extends View {
     this.docked = inPanel();
     this.room = ROOM;         // the size of the panel, when docked
     this.tab = "instructions";
+    this.growing = new Map(); // since when the circles of an agent fill up, by its id
     this.all = false;         // whether what all agents have used is shown instead of one of them
     this.reset();
     if (checking()) return;
@@ -60,6 +71,19 @@ export default class Agents extends View {
     this.busy = null;
     this.error = null;
     this.note = null;
+  }
+
+  // Fills the circles of these agents once, from nothing.
+  grow(cx, ids) {
+    const run = !this.growing.size, now = Date.now();
+    for (const id of ids) this.growing.set(id, now);
+    if (run && this.growing.size) cx.spawn(async (cx) => {
+      while (this.growing.size) {
+        await cx.sleep(30);
+        for (const [id, since] of this.growing) if (Date.now() - since > GROW) this.growing.delete(id);
+        cx.notify();
+      }
+    });
   }
 
   // Every few seconds: asks again when it is time. Not while the panel is hidden or shows something else.
@@ -108,6 +132,7 @@ export default class Agents extends View {
       cx.spawn(async (cx) => {
         try { Object.assign(now, { said: await usageOf(host, this.on, a), error: null }); } catch (e) { Object.assign(now, { said: null, error: message(e) }); }
         Object.assign(now, { busy: false, at: Date.now(), read: Date.now() });
+        if (!was?.said) this.grow(cx, [a.id]);
         cx.notify();
       });
     }
@@ -301,18 +326,26 @@ export default class Agents extends View {
     });
 
     // What an agent said about its usage. Long lines have the limits in one line each.
-    const said1 = (u, room) => {
+    const said1 = (a, room) => {
+      const u = usage(a), since = this.growing.get(a.id), grown = since === undefined ? 1 : 1 - (1 - Math.min(1, (Date.now() - since) / GROW)) ** 3;
+      // When it resets: the circle is full by then.
+      const reset = (l, i) => {
+        const part = passed(l);
+        return h_flex().gap(7).items_center().text_size(12).text_color(t.muted)
+          .when(part !== null, (el) => el.child(div().id(`reset-${a.id}-${i}`).flex_none().tooltip(`${Math.floor(part * 100)}% of the time until the reset has passed`).child(ring(16, part * grown, t.ansi2, t.selected))))
+          .child(div().min_w(0).truncate().child(says(l)));
+      };
       const long = room >= 560, said = u?.said, bar = (l, w) => div().w(w).h(6).flex_none().rounded(3).overflow_hidden().bg(t.selected).child(div().h(6).rounded(3).w(Math.round(w * Math.min(1, l.used / 100))).bg(alarm(l.used, t.ansi4)));
       const says = (l) => resets(l).replace(/^./, (c) => c.toUpperCase());
       const { tokens } = said ?? {}, days = tokens?.days.length ? lastDays(tokens.days, 30) : [], top = Math.max(1, ...days.map((d) => d.tokens)), sum = (n) => countText(days.slice(-n).reduce((s, d) => s + d.tokens, 0));
       const step = Math.min(18, Math.floor(room / 30));
       return [
         ...(said?.limits ?? []).map((l, i) => (long
-          ? h_flex().id(`limit-${i}`).flex_none().px(8).py(5).gap(12).items_center().child(div().w(130).flex_none().truncate().child(l.name)).child(bar(l, room - 130 - 76 - 236 - 36))
-            .child(div().w(76).flex_none().whitespace_nowrap().text_color(alarm(l.used, t.foreground)).child(`${percent(l)} used`)).child(div().w(236).flex_none().truncate().text_size(12).text_color(t.muted).child(says(l)))
+          ? h_flex().id(`limit-${i}`).flex_none().px(8).py(5).gap(12).items_center().child(div().w(130).flex_none().truncate().child(l.name)).child(bar(l, room - 130 - 76 - 256 - 36))
+            .child(div().w(76).flex_none().whitespace_nowrap().text_color(alarm(l.used, t.foreground)).child(`${percent(l)} used`)).child(reset(l, i).w(256).flex_none())
           : v_flex().id(`limit-${i}`).flex_none().px(8).py(8).gap(6)
             .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().child(l.name)).child(div().flex_none().text_color(alarm(l.used, t.foreground)).child(`${percent(l)} used`)))
-            .child(bar(l, room)).when(Boolean(resets(l)), (el) => el.child(quiet(says(l)))))),
+            .child(bar(l, room)).when(Boolean(resets(l)), (el) => el.child(reset(l, i))))),
         ...(tokens ? [v_flex().id("tokens").flex_none().px(8).py(6).gap(6)
           .child(div().child("Tokens"))
           .child(quiet([...(days.length ? [`Today ${sum(1)}`, `7 days ${sum(7)}`, `30 days ${sum(30)}`] : []), tokens.total !== null ? `in total ${countText(tokens.total)}` : null, tokens.peak !== null ? `most in a day ${countText(tokens.peak)}` : null, tokens.streak > 1 ? `used ${tokens.streak} days in a row` : null].filter(Boolean).join("  ·  ")))
@@ -329,7 +362,7 @@ export default class Agents extends View {
       return scroll("agents-usage-all")
         .children(some.map((a, i) => v_flex().id(`usage-${a.id}`).flex_none().pb(8).when(i > 0, (el) => el.pt(12).border_t_1().border_color(t.border))
           .child(h_flex().flex_none().px(8).pb(4).gap(9).items_center().child(mark(a, 20)).child(div().min_w(0).truncate().font_semibold().child(a.name)).when(Boolean(usage(a).said.plan), (el) => el.child(chip(usage(a).said.plan))))
-          .children(said1(usage(a), room))))
+          .children(said1(a, room))))
         .when(asking.length > 0, (el) => el.child(div().p(8).child(quiet(`Asking ${asking.join(", ")}…`))))
         .when(!some.length && !asking.length, (el) => el.child(div().p(8).child(quiet(this.busy ?? "None of the agents here tells how much is used."))))
         .when(some.length > 0, (el) => el.child(div().px(8).pt(4).child(quiet("Limits are the account's, on all computers together."))));
@@ -357,7 +390,7 @@ export default class Agents extends View {
       usage: (a) => {
         const u = usage(a), said = u?.said, room = narrow ? width - 2 * pad - 34 : width - SIDE - 2 * pad - 34;
         return scroll("agents-usage")
-          .children(said1(u, room))
+          .children(said1(a, room))
           .when(Boolean(said) && !tells(a), (el) => el.child(div().p(8).child(quiet("It reports no limits for this account."))))
           .when(Boolean(u?.error) && !u.busy, (el) => el.child(div().px(8).py(4).text_color(t.ansi3).child(`Its limits could not be read: ${u.error}`)))
           .when(!a.program, (el) => el.child(div().p(8).child(quiet("Its command was not found here, so it cannot be asked."))))
@@ -381,7 +414,7 @@ export default class Agents extends View {
           .child(div().truncate().font_semibold().child(a.name)).child(div().truncate().text_size(12).text_color(t.muted).child(about1(a)))))
         .child(h_flex().flex_none().when(narrow, (el) => el.flex_wrap()).gap(4).px(4).children(all.map(([id, label, n]) => hold(h_flex().id(`tab-${id}`)).h(28).px(9).gap(5).items_center().rounded(7).cursor_pointer()
           .when(id === tab, (el) => el.bg(t.selected)).when(id !== tab, (el) => el.text_color(t.muted).hover((s) => s.bg(t.hover)))
-          .on_click((_e, cx) => { this.tab = id; this.at ??= a.id; this.keepView(); cx.notify(); }).child(label).child(div().text_size(11).text_color(t.dim).child(String(n))))))
+          .on_click((_e, cx) => { this.tab = id; if (id === "usage") this.grow(cx, [a.id]); this.at ??= a.id; this.keepView(); cx.notify(); }).child(label).child(div().text_size(11).text_color(t.dim).child(String(n))))))
         .when(!a.instructions, (el) => el.child(div().flex_none().px(8).child(quiet("Which files this agent reads is not known here yet, so only its terminals are shown."))))
         .child(lists[tab](a));
     };
@@ -452,6 +485,7 @@ export default class Agents extends View {
           .cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.leave(cx, () => {
             this.all = !this.all;
             this.keepView();
+            this.grow(cx, this.all ? (this.found?.agents ?? []).map((a) => a.id) : []);
             // Anew only if it was a while ago.
             if (this.all && this.found) this.ask(cx, FRESH);
           })))

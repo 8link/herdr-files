@@ -19,6 +19,7 @@ export const tellsUsage = (key) => Object.hasOwn(ASK, key);
 const first = (text) => text.split("\n").map((l) => l.trim()).find(Boolean)?.slice(0, 300);
 const time = (text) => { const at = Date.parse(text ?? ""); return Number.isFinite(at) ? at : null; };
 const used = (n) => { if (typeof n !== "number" || !Number.isFinite(n)) throw new Error("Its answer has no percentage"); return Math.max(0, n); };
+const HOUR = 3600000, WEEK = 168 * HOUR;
 const span = (minutes) => (minutes === 10080 ? "Week" : minutes >= 40000 && minutes <= 45000 ? "Month" : minutes % 1440 === 0 ? `${minutes / 1440} days` : minutes % 60 === 0 ? `${minutes / 60} hours` : `${minutes} minutes`);
 
 /** "Jan 4, 2027, 11am" or "Dec 29, 8:40pm", in UTC. Without a year it is the next such day. */
@@ -38,7 +39,7 @@ export function claudeUsage(text, now = Date.now()) {
     const when = /resets (.+?)(?: \(([^)]+)\))?\s*$/.exec(rest), resets = when && (when[2] === "UTC" ? claudeTime(when[1], now) : null);
     const of = / of (\d+)h\b/.exec(rest)?.[1], kind = /^week \((.+)\)$/.exec(name)?.[1];
     // A time it can't read is shown as it is.
-    limits.push({ name: name === "session" ? `${of ?? 5} hours` : kind ? (kind === "all models" ? "Week" : `Week, ${kind}`) : name[0].toUpperCase() + name.slice(1), used: used(Number(percent)), resets, says: when && resets === null ? when[0].trim() : null });
+    limits.push({ name: name === "session" ? `${of ?? 5} hours` : kind ? (kind === "all models" ? "Week" : `Week, ${kind}`) : name[0].toUpperCase() + name.slice(1), used: used(Number(percent)), resets, says: when && resets === null ? when[0].trim() : null, lasts: name === "session" ? (of ?? 5) * HOUR : kind ? WEEK : null });
   }
   if (!limits.length) throw new Error(first(text.replace(/^Warning:.*$/gm, "")) ?? "It gave no answer");
   return { plan: null, limits, more: claudeMore(text) };
@@ -70,7 +71,7 @@ function answer(text, id = 2) {
 export function codexUsage(text) {
   const r = answer(text), all = Object.values(r.rateLimitsByLimitId ?? {}).filter(Boolean), limits = [];
   for (const one of all.length ? all : [r.rateLimits]) for (const w of [one?.primary, one?.secondary]) if (w)
-    limits.push({ name: [w.windowDurationMins ? span(w.windowDurationMins) : "Limit", one.limitName].filter(Boolean).join(", "), used: used(w.usedPercent), resets: w.resetsAt ? w.resetsAt * 1000 : null, says: null });
+    limits.push({ name: [w.windowDurationMins ? span(w.windowDurationMins) : "Limit", one.limitName].filter(Boolean).join(", "), used: used(w.usedPercent), resets: w.resetsAt ? w.resetsAt * 1000 : null, says: null, lasts: w.windowDurationMins ? w.windowDurationMins * 60000 : null });
   const credits = r.rateLimits?.credits, spare = r.rateLimitResetCredits?.availableCount, lines = [];
   if (credits?.unlimited) lines.push("Credits: unlimited");
   else if (credits?.hasCredits) lines.push(`Credits left: ${credits.balance}`);
@@ -101,22 +102,38 @@ export function countText(n) {
 
 export function grokUsage(text) {
   const r = answer(text), c = r.config ?? {}, type = c.currentPeriod?.type ?? "";
+  const start = time(c.currentPeriod?.start), end = time(c.currentPeriod?.end);
   // It leaves out what is zero.
   if (!c.currentPeriod) return { plan: r.subscription_tier ?? null, limits: [], more: [] };
-  return { plan: r.subscription_tier ?? null, limits: [{ name: /WEEK/.test(type) ? "Week" : /MONTH/.test(type) ? "Month" : "Limit", used: used(c.creditUsagePercent ?? 0), resets: time(c.currentPeriod.end), says: null }], more: [] };
+  return { plan: r.subscription_tier ?? null, limits: [{ name: /WEEK/.test(type) ? "Week" : /MONTH/.test(type) ? "Month" : "Limit", used: used(c.creditUsagePercent ?? 0), resets: end, says: null, lasts: start !== null && end > start ? end - start : null }], more: [] };
 }
+
+// Hermes tells no lengths, only names that differ by provider.
+function hermesLasts({ label, resets_at }, provider) {
+  const end = time(resets_at), hours = /\b(\d+) ?-?h(ours?)?\b/i.exec(label)?.[1];
+  if (hours) return hours * HOUR;
+  if (/session/i.test(label) || (provider === "opencode-go" && /rolling/i.test(label))) return 5 * HOUR;
+  if (/week/i.test(label)) return WEEK;
+  if (!/month/i.test(label) || end === null) return null;
+  const start = new Date(end);
+  start.setUTCMonth(start.getUTCMonth() - 1);
+  return end - start;
+}
+
+/** How much of a limit's time has passed, 0 to 1, or null if that is not known. */
+export const passed = ({ resets, lasts }, now = Date.now()) => (resets && lasts ? Math.min(1, Math.max(0, 1 - (resets - now) / lasts)) : null);
 
 export function hermesUsage(text) {
   let r;
   try { r = JSON.parse(text.slice(text.indexOf("{"))); } catch { throw new Error(first(text) ?? "It gave no answer"); }
   if (r.unavailable_reason) throw new Error(String(r.unavailable_reason));
   const lines = (r.details ?? []).filter((d) => typeof d === "string" && d.trim());
-  return { more: lines.length ? [{ title: "Details", lines }] : [], plan: [r.provider, r.plan].filter(Boolean).join(", ") || null, limits: (r.windows ?? []).filter((w) => typeof w.used_percent === "number").map((w) => ({ name: w.label, used: used(w.used_percent), resets: time(w.resets_at), says: w.detail || null })) };
+  return { more: lines.length ? [{ title: "Details", lines }] : [], plan: [r.provider, r.plan].filter(Boolean).join(", ") || null, limits: (r.windows ?? []).filter((w) => typeof w.used_percent === "number").map((w) => ({ name: w.label, used: used(w.used_percent), resets: time(w.resets_at), says: w.detail || null, lasts: hermesLasts(w, r.provider) })) };
 }
 
 /**
- * What an agent of inventory() says: { plan, limits: [{ name, used, resets, says }], more: [{ title, lines }], tokens }. `used` in percent,
- * `resets` in ms or null, `says` and `more` its own words, `tokens` see codexTokens(). Each settings folder of Claude Code has its own account, so it is asked with that one.
+ * What an agent of inventory() says: { plan, limits: [{ name, used, resets, says, lasts }], more: [{ title, lines }], tokens }. `used` in percent,
+ * `resets` and `lasts`, how long such a period is, in ms or null, `says` and `more` its own words, `tokens` see codexTokens(). Each settings folder of Claude Code has its own account, so it is asked with that one.
  */
 export async function usageOf(host, on, agent) {
   const { args, lines = [], read } = ASK[agent.key];
