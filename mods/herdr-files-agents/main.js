@@ -8,9 +8,9 @@ import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
 import { props, closeOverlay, theme, checking, shared, setShared, focused, terminals } from "herdr";
 import { connect, disconnect, isReady, hasRule, save, canSave, RULE } from "./agents.js";
 import { inventory, sessionsOf } from "./inventory.js";
-import { usageOf, tellsUsage, until } from "./usage.js";
+import { usageOf, tellsUsage, until, lastDays, countText } from "./usage.js";
 import { machine, agentsHost, CHANGED } from "./agents-button.js";
-import { inPanel, stayInPanel, passedOn, keepWindow, gone, hidePanel, measured, sizeOf, resizable, ROOM, BARE, dockButton, closeButton, refreshButton, titleBar, patience } from "./dock.js";
+import { inPanel, stayInPanel, passedOn, keepWindow, gone, hidePanel, measured, sizeOf, resizable, ROOM, BARE, dockButton, headButton, closeButton, refreshButton, titleBar, patience } from "./dock.js";
 
 const MONO = "Geist Mono", SIDE = 272;
 const SIZE = { key: "herdr-files.size.agents", start: { width: 900, height: 640 }, least: { width: 420, height: 400 } };
@@ -36,6 +36,7 @@ export default class Agents extends View {
     this.docked = inPanel();
     this.room = ROOM;         // the size of the panel, when docked
     this.tab = "instructions";
+    this.all = false;         // whether what all agents have used is shown instead of one of them
     this.reset();
     if (checking()) return;
     this.calm = patience(cx);
@@ -59,21 +60,21 @@ export default class Agents extends View {
   // Why it can't be docked now, or taken out of the panel: the other copy starts anew.
   get wait() { return this.file?.dirty ? "Save or discard your changes first" : this.busy ? "Wait a moment" : null; }
 
-  about() { return { machine: this.on, folder: this.cwd ?? undefined, at: this.at, tab: this.tab }; }
+  about() { return { machine: this.on, folder: this.cwd ?? undefined, at: this.at, tab: this.tab, all: this.all }; }
 
   // Starts, or starts over with something else to show: see the props above.
   begin(cx, about) {
     this.reset();
     // Opened again, it shows the agent and the tab it did when it was closed.
     if (about.back || (!this.docked && about.machine === undefined && !about.tab)) about = { ...about, ...shared(VIEW) };
-    if (about.tab) Object.assign(this, { at: about.at, tab: about.tab });
+    if (about.tab) Object.assign(this, { at: about.at, tab: about.tab, all: about.all === true });
     this.on = about.machine !== undefined ? about.machine : machine();
     // Of another place without a folder, nothing: the shown terminal's would be another project's.
     this.cwd = (about.machine !== undefined ? about.folder : focused()?.cwd) || null;
     this.look(cx);
   }
 
-  keepView() { setShared(VIEW, { at: this.at, tab: this.tab }); }
+  keepView() { setShared(VIEW, { at: this.at, tab: this.tab, all: this.all }); }
 
   look(cx, again = false) { this.work(cx, "Looking…", null, (cx) => this.ask(cx, again)); }
 
@@ -281,6 +282,41 @@ export default class Agents extends View {
       return some.length ? [heading(title), ...some.map((x, i) => draw(x, `${scope}-${i}`))] : [];
     });
 
+    // What an agent said about its usage. Long lines have the limits in one line each.
+    const said1 = (u, room) => {
+      const long = room >= 560, said = u?.said, bar = (l, w) => div().w(w).h(6).flex_none().rounded(3).overflow_hidden().bg(t.selected).child(div().h(6).rounded(3).w(Math.round(w * Math.min(1, l.used / 100))).bg(alarm(l.used, t.ansi4)));
+      const says = (l) => resets(l).replace(/^./, (c) => c.toUpperCase());
+      const { tokens } = said ?? {}, days = tokens?.days.length ? lastDays(tokens.days, 30) : [], top = Math.max(1, ...days.map((d) => d.tokens)), sum = (n) => countText(days.slice(-n).reduce((s, d) => s + d.tokens, 0));
+      const step = Math.min(18, Math.floor(room / 30));
+      return [
+        ...(said?.limits ?? []).map((l, i) => (long
+          ? h_flex().id(`limit-${i}`).flex_none().px(8).py(5).gap(12).items_center().child(div().w(130).flex_none().truncate().child(l.name)).child(bar(l, room - 130 - 76 - 236 - 36))
+            .child(div().w(76).flex_none().whitespace_nowrap().text_color(alarm(l.used, t.foreground)).child(`${percent(l)} used`)).child(div().w(236).flex_none().truncate().text_size(12).text_color(t.muted).child(says(l)))
+          : v_flex().id(`limit-${i}`).flex_none().px(8).py(8).gap(6)
+            .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().child(l.name)).child(div().flex_none().text_color(alarm(l.used, t.foreground)).child(`${percent(l)} used`)))
+            .child(bar(l, room)).when(Boolean(resets(l)), (el) => el.child(quiet(says(l)))))),
+        ...(tokens ? [v_flex().id("tokens").flex_none().px(8).py(6).gap(6)
+          .child(div().child("Tokens"))
+          .child(quiet([...(days.length ? [`Today ${sum(1)}`, `7 days ${sum(7)}`, `30 days ${sum(30)}`] : []), tokens.total !== null ? `in total ${countText(tokens.total)}` : null, tokens.peak !== null ? `most in a day ${countText(tokens.peak)}` : null, tokens.streak > 1 ? `used ${tokens.streak} days in a row` : null].filter(Boolean).join("  ·  ")))
+          .when(days.length > 0, (el) => el.child(h_flex().h(44).flex_none().items_end().children(days.map((d) => h_flex().id(`day-${d.date}`).w(step).h(44).flex_none().items_end().tooltip(`${d.date}: ${countText(d.tokens)} tokens`)
+            .child(div().w(step - 3).rounded(2).h(d.tokens ? Math.max(2, Math.round((44 * d.tokens) / top)) : 1).bg(d.tokens ? t.ansi4 : t.border))))))] : []),
+        ...(said?.more ?? []).map((m, i) => v_flex().id(`more-${i}`).flex_none().px(8).py(m.lines.length ? 6 : 2).gap(3)
+          .child(m.lines.length ? div().child(m.title) : quiet(m.title)).children(m.lines.map(quiet))),
+      ];
+    };
+    const tells = (a) => { const s = usage(a)?.said; return Boolean(s && (s.limits.length || s.more.length || s.tokens)); };
+    // All agents that say something. The others are left out; why one did not answer is in its own tab.
+    const usagePane = () => {
+      const some = agents.filter(tells), room = width - 2 * pad - 38, asking = agents.filter((a) => usage(a)?.busy && !tells(a)).map((a) => a.name);
+      return scroll("agents-usage-all")
+        .children(some.map((a, i) => v_flex().id(`usage-${a.id}`).flex_none().pb(8).when(i > 0, (el) => el.pt(12).border_t_1().border_color(t.border))
+          .child(h_flex().flex_none().px(8).pb(4).gap(9).items_center().child(mark(a, 20)).child(div().min_w(0).truncate().font_semibold().child(a.name)).when(Boolean(usage(a).said.plan), (el) => el.child(chip(usage(a).said.plan))))
+          .children(said1(usage(a), room))))
+        .when(asking.length > 0, (el) => el.child(div().p(8).child(quiet(`Asking ${asking.join(", ")}…`))))
+        .when(!some.length && !asking.length, (el) => el.child(div().p(8).child(quiet(this.busy ?? "None of the agents here tells how much is used."))))
+        .when(some.length > 0, (el) => el.child(div().px(8).pt(4).child(quiet("Limits are the account's, on all computers together."))));
+    };
+
     const lists = {
       instructions: (a) => scroll("agents-instructions")
         .children(grouped(a.instructions, (f, id) => row(`file-${id}`, false, (cx) => this.open(cx, f.path, { make: f.size === null, fixed: f.only }))
@@ -303,11 +339,8 @@ export default class Agents extends View {
       usage: (a) => {
         const u = usage(a), said = u?.said, room = narrow ? width - 2 * pad - 34 : width - SIDE - 2 * pad - 34;
         return scroll("agents-usage")
-          .children((said?.limits ?? []).map((l, i) => v_flex().id(`limit-${i}`).flex_none().px(8).py(8).gap(6)
-            .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().child(l.name)).child(div().flex_none().text_color(alarm(l.used, t.foreground)).child(`${percent(l)} used`)))
-            .child(div().w(room).h(6).rounded(3).overflow_hidden().bg(t.selected).child(div().h(6).rounded(3).w(Math.round(room * Math.min(1, l.used / 100))).bg(alarm(l.used, t.ansi4))))
-            .when(Boolean(resets(l)), (el) => el.child(quiet(resets(l)[0].toUpperCase() + resets(l).slice(1))))))
-          .when(Boolean(said) && !said.limits.length, (el) => el.child(div().p(8).child(quiet("It reports no limits for this account."))))
+          .children(said1(u, room))
+          .when(Boolean(said) && !tells(a), (el) => el.child(div().p(8).child(quiet("It reports no limits for this account."))))
           .when(Boolean(u?.error) && !u.busy, (el) => el.child(div().px(8).py(4).text_color(t.ansi3).child(`Its limits could not be read: ${u.error}`)))
           .when(!a.program, (el) => el.child(div().p(8).child(quiet("Its command was not found here, so it cannot be asked."))))
           .when(Boolean(u?.busy), (el) => el.child(div().p(8).child(quiet("Asking…"))))
@@ -367,7 +400,7 @@ export default class Agents extends View {
         .child(button("file-stay", "Keep editing", true, false, (cx) => { file.asking = false; file.editor.focus(); cx.notify(); }))
         .child(button("file-drop", "Discard them", true, true, (cx) => this.leave(cx, file.asking, true)))));
 
-    const pane = file ? filePane() : links && this.linked.length ? linksPane() : agent ? agentPane(agent) : div().p(8).text_color(t.dim).child(found ? "Nothing to show." : this.busy ?? "");
+    const pane = file ? filePane() : this.all && found ? usagePane() : links && this.linked.length ? linksPane() : agent ? agentPane(agent) : div().p(8).text_color(t.dim).child(found ? "Nothing to show." : this.busy ?? "");
     const frame = (el) => (docked ? measured(el, this) : resizable(el, this, SIZE));
     return frame(v_flex().id("herdr-files-agents-window")).track_focus(this.handle).p(pad).gap(docked ? 10 : 12).text_size(13).text_color(t.foreground)
       .on_key_down((e, cx) => {
@@ -378,12 +411,20 @@ export default class Agents extends View {
         else if (!docked) close();
       })
       .child(titleBar(h_flex().id("agents-title"), "herdr-files-agents", () => this.about(), this.wait).flex_none().items_center().gap(8)
-        .child(div().flex_1().min_w(0).truncate().text_size(docked ? 14 : 15).font_semibold().child(`AI agents on ${this.on ?? "this computer"}`))
+        .child(div().flex_1().min_w(0).truncate().text_size(docked ? 14 : 15).font_semibold().child(`${docked ? "Agents" : "AI agents"} on ${this.on ?? "this computer"}`))
         // In the panel a file stays open while it is hidden.
+        .child(headButton("agents-usage-button", "usage", "Usage", this.all ? "Back to the agents" : "How much all agents here have used", narrow)
+          .border_color(this.all ? `${t.accent}59` : t.input).bg(this.all ? t.selected : t.raised).text_color(this.all ? t.accent : t.foreground)
+          .cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.leave(cx, () => {
+            this.all = !this.all;
+            this.keepView();
+            // Anew only if it was a while ago.
+            if (this.all && this.found) this.ask(cx, false);
+          })))
         .children([refreshButton("agents-again", idle && !file, (cx) => this.look(cx, true), narrow), dockButton("herdr-files-agents", () => this.about(), this.wait, bare),
           closeButton("agents-close", (cx) => (docked ? close() : this.quit(cx)), bare)].filter(Boolean)))
       .child((narrow ? v_flex() : h_flex()).flex_1().min_h(0).rounded(9).border_1().border_color(t.border).overflow_hidden()
-        .when(!narrow || !file, (el) => el.child(side)).child(div().flex_1().min_w(0).min_h(0).when(!narrow, (el) => el.h_full()).px(8).py(10).child(pane)))
+        .when((!narrow || !file) && (file || !this.all), (el) => el.child(side)).child(div().flex_1().min_w(0).min_h(0).when(!narrow, (el) => el.h_full()).px(8).py(10).child(pane)))
       .when(Boolean(this.error ?? this.note), (el) => el.child(div().flex_none().text_color(this.error ? t.ansi1 : t.ansi2).child(this.error ?? this.note)))
       .when(Boolean(this.busy) && Boolean(found), (el) => el.child(div().flex_none().text_color(t.dim).child(this.busy)));
   }

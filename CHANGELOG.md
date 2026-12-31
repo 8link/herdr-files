@@ -1,5 +1,9 @@
 # Changelog
 
+## Not released yet
+
+- **Agents:** a **Usage** button shows what all agents tell about their usage in one place: limits, where Claude Code's usage comes from, and Codex's tokens for each day.
+
 ## 0.1.0
 
 The first release. Six tools for the Herdr app, in its tab bar, right-click menus and command palette:

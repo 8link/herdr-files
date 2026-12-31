@@ -18,7 +18,19 @@ Click an agent to see:
 This works for Claude Code, Codex, OpenCode, Grok, Hermes, Gemini CLI and GitHub Copilot. Others, such as Cursor, Kiro, Amp, Kimi and Antigravity, are only listed.
 Skills and hooks that come with Codex plugins are not shown.
 
-**Usage** works for Claude Code, Codex, Grok and Hermes. Each is asked with its own command, which uses none of your limit; herdr-files reads no keys.
+## Usage of all agents
+
+![The usage of three agents, with limits and Codex's tokens](usage.png)
+
+**Usage** at the top of the window shows everything the agents tell about their usage, one below the other. Press it again to go back.
+
+- **Limits**: how much is used and when they reset.
+- **Claude Code**: also what the last 24 hours and 7 days went to, in its own words and from this machine only.
+- **Codex**: also its tokens: today, 7 days, 30 days, in total, and a bar for each of the last 30 days. It needs a version of Codex that counts them. Days are in UTC.
+
+An agent that tells nothing is left out. If one is missing that you expected, its own **Usage** tab says why.
+
+It works for Claude Code, Codex, Grok and Hermes. Each is asked with its own command, which uses none of your limit; herdr-files reads no keys.
 With several Claude accounts (`~/.claude`, `~/.claude-two`), each is asked separately. It asks when you open the window (at most once a minute) and when you press **Refresh**.
 
 When you save a file, the version before goes to `~/.local/state/herdr-files/backups` on that machine (`%LOCALAPPDATA%\herdr-files\backups` on Windows).

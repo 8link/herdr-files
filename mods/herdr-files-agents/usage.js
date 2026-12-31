@@ -4,12 +4,12 @@
 import { onWindows, sh, powershell, quote } from "./agents.js";
 
 // By Herdr's key for the program: what to run, and what its answer says. `lines` go to its input;
-// it is done when it has answered the one with id 2. Codex and Grok answer editors this way.
+// it is done when it has answered the one with id 2, and 3 if there is one. An older one may not know that, so it is not waited for long. Codex and Grok answer editors this way.
 const hello = (more) => JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name: "herdr-files", version: "1" }, ...more } });
 const ASK = {
   // Without the user's hooks, plugins and servers, which would start each time.
   claude: { args: ["-p", "/usage", "--safe-mode", "--no-session-persistence"], read: claudeUsage },
-  codex: { args: ["app-server"], lines: [hello(), '{"jsonrpc":"2.0","method":"initialized"}', '{"jsonrpc":"2.0","id":2,"method":"account/rateLimits/read"}'], read: codexUsage },
+  codex: { args: ["app-server"], lines: [hello(), '{"jsonrpc":"2.0","method":"initialized"}', '{"jsonrpc":"2.0","id":2,"method":"account/rateLimits/read"}', '{"jsonrpc":"2.0","id":3,"method":"account/usage/read"}'], read: codexUsage },
   grok: { args: ["agent", "--no-leader", "stdio"], lines: [hello({ protocolVersion: 1, clientCapabilities: {} }), '{"jsonrpc":"2.0","id":2,"method":"_x.ai/billing","params":{}}'], read: grokUsage },
   hermes: { args: ["usage", "--json"], read: hermesUsage },
 };
@@ -41,14 +41,26 @@ export function claudeUsage(text, now = Date.now()) {
     limits.push({ name: name === "session" ? `${of ?? 5} hours` : kind ? (kind === "all models" ? "Week" : `Week, ${kind}`) : name[0].toUpperCase() + name.slice(1), used: used(Number(percent)), resets, says: when && resets === null ? when[0].trim() : null });
   }
   if (!limits.length) throw new Error(first(text.replace(/^Warning:.*$/gm, "")) ?? "It gave no answer");
-  return { plan: null, limits };
+  return { plan: null, limits, more: claudeMore(text) };
 }
 
-function answer(text) {
+// What it says about where the usage comes from: a line at the start is a heading of those moved in below it.
+function claudeMore(text) {
+  const more = [], at = text.search(/^What's contributing/m);
+  if (at < 0) return more;
+  for (const line of text.slice(at).split("\n").slice(1)) {
+    if (!line.trim()) continue;
+    if (/^\s/.test(line) && more.length) more.at(-1).lines.push(line.trim().replace(/ {2,}/, "  "));
+    else more.push({ title: line.trim(), lines: [] });
+  }
+  return more;
+}
+
+function answer(text, id = 2) {
   for (const line of text.split("\n")) {
     let it;
     try { it = JSON.parse(line); } catch { continue; }
-    if (it?.id !== 2) continue;
+    if (it?.id !== id) continue;
     if (it.error) throw new Error(String(it.error.message ?? "It could not say"));
     return it.result ?? {};
   }
@@ -59,26 +71,52 @@ export function codexUsage(text) {
   const r = answer(text), all = Object.values(r.rateLimitsByLimitId ?? {}).filter(Boolean), limits = [];
   for (const one of all.length ? all : [r.rateLimits]) for (const w of [one?.primary, one?.secondary]) if (w)
     limits.push({ name: [w.windowDurationMins ? span(w.windowDurationMins) : "Limit", one.limitName].filter(Boolean).join(", "), used: used(w.usedPercent), resets: w.resetsAt ? w.resetsAt * 1000 : null, says: null });
-  return { plan: r.rateLimits?.planType ?? null, limits };
+  const credits = r.rateLimits?.credits, spare = r.rateLimitResetCredits?.availableCount, lines = [];
+  if (credits?.unlimited) lines.push("Credits: unlimited");
+  else if (credits?.hasCredits) lines.push(`Credits left: ${credits.balance}`);
+  if (spare > 0) lines.push(`Early resets left: ${spare}`);
+  return { plan: r.rateLimits?.planType ?? null, limits, more: lines.length ? [{ title: "Credits", lines }] : [], tokens: codexTokens(text) };
+}
+
+// { total, peak, streak, days: [{ date, tokens }] }, or null from one that does not count them. A day without any is left out.
+function codexTokens(text) {
+  let r;
+  try { r = answer(text, 3); } catch { return null; }
+  const n = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null), s = r.summary ?? {};
+  const days = (r.dailyUsageBuckets ?? []).filter((d) => /^\d{4}-\d\d-\d\d$/.test(d?.startDate) && n(d.tokens) !== null).map((d) => ({ date: d.startDate, tokens: d.tokens }));
+  return n(s.lifetimeTokens) === null && !days.length ? null : { total: n(s.lifetimeTokens), peak: n(s.peakDailyTokens), streak: n(s.currentStreakDays), days };
+}
+
+/** The last `n` days up to today, also those without any. */
+export function lastDays(days, n, now = Date.now()) {
+  const by = new Map(days.map((d) => [d.date, d.tokens]));
+  return Array.from({ length: n }, (_x, i) => { const date = new Date(now - (n - 1 - i) * 86400000).toISOString().slice(0, 10); return { date, tokens: by.get(date) ?? 0 }; });
+}
+
+/** 156556205 -> "157 M" */
+export function countText(n) {
+  for (const [size, unit] of [[1e9, "B"], [1e6, "M"], [1e3, "K"]]) if (n >= size * 0.9995) return `${n / size < 9.95 ? (n / size).toFixed(1) : Math.round(n / size)} ${unit}`;
+  return String(n);
 }
 
 export function grokUsage(text) {
   const r = answer(text), c = r.config ?? {}, type = c.currentPeriod?.type ?? "";
   // It leaves out what is zero.
-  if (!c.currentPeriod) return { plan: r.subscription_tier ?? null, limits: [] };
-  return { plan: r.subscription_tier ?? null, limits: [{ name: /WEEK/.test(type) ? "Week" : /MONTH/.test(type) ? "Month" : "Limit", used: used(c.creditUsagePercent ?? 0), resets: time(c.currentPeriod.end), says: null }] };
+  if (!c.currentPeriod) return { plan: r.subscription_tier ?? null, limits: [], more: [] };
+  return { plan: r.subscription_tier ?? null, limits: [{ name: /WEEK/.test(type) ? "Week" : /MONTH/.test(type) ? "Month" : "Limit", used: used(c.creditUsagePercent ?? 0), resets: time(c.currentPeriod.end), says: null }], more: [] };
 }
 
 export function hermesUsage(text) {
   let r;
   try { r = JSON.parse(text.slice(text.indexOf("{"))); } catch { throw new Error(first(text) ?? "It gave no answer"); }
   if (r.unavailable_reason) throw new Error(String(r.unavailable_reason));
-  return { plan: [r.provider, r.plan].filter(Boolean).join(", ") || null, limits: (r.windows ?? []).filter((w) => typeof w.used_percent === "number").map((w) => ({ name: w.label, used: used(w.used_percent), resets: time(w.resets_at), says: w.detail || null })) };
+  const lines = (r.details ?? []).filter((d) => typeof d === "string" && d.trim());
+  return { more: lines.length ? [{ title: "Details", lines }] : [], plan: [r.provider, r.plan].filter(Boolean).join(", ") || null, limits: (r.windows ?? []).filter((w) => typeof w.used_percent === "number").map((w) => ({ name: w.label, used: used(w.used_percent), resets: time(w.resets_at), says: w.detail || null })) };
 }
 
 /**
- * What an agent of inventory() says: { plan, limits: [{ name, used, resets, says }] }. `used` in percent, `resets` in ms or null,
- * `says` its own words. Each settings folder of Claude Code has its own account, so it is asked with that one.
+ * What an agent of inventory() says: { plan, limits: [{ name, used, resets, says }], more: [{ title, lines }], tokens }. `used` in percent,
+ * `resets` in ms or null, `says` and `more` its own words, `tokens` see codexTokens(). Each settings folder of Claude Code has its own account, so it is asked with that one.
  */
 export async function usageOf(host, on, agent) {
   const { args, lines = [], read } = ASK[agent.key];
@@ -102,12 +140,16 @@ $x = [Diagnostics.Process]::Start($i); $err = $x.StandardError.ReadToEndAsync();
 try {
   foreach ($l in $lines) { $x.StandardInput.WriteLine($l) }
   if ($lines.Count) { $x.StandardInput.Flush() } else { $x.StandardInput.Close() }
+  $first = $false; $second = -not ($lines -match '"id":3,')
   while ($true) {
     $t = $x.StandardOutput.ReadLineAsync(); $left = [int]($end - [DateTime]::Now).TotalMilliseconds
-    if ($left -le 0 -or -not $t.Wait($left)) { throw 'It did not answer in time' }
+    if ($left -le 0 -or -not $t.Wait($left)) { if ($first) { break }; throw 'It did not answer in time' }
     if ($null -eq $t.Result) { break }
     [Console]::Out.WriteLine($t.Result)
-    if ($lines.Count -and $t.Result -match '"id":\\s*2\\b') { break }
+    if (-not $lines.Count) { continue }
+    if (-not $first -and $t.Result -match '"id":\\s*2\\b') { $first = $true; $end = [DateTime]::Now.AddSeconds(5) }
+    if ($t.Result -match '"id":\\s*3\\b') { $second = $true }
+    if ($first -and $second) { break }
   }
 } finally {
   if ($lines.Count) { try { $x.StandardInput.Close() } catch { } }
@@ -122,8 +164,9 @@ trap 'rm -rf -- "$t"' EXIT
 # Its input stays open until it has answered, for 25 seconds at most. Closing it ends the program.
 if [ -n "$lines" ]; then
   : > "$t/out"
-  { printf '%s\\n' "$lines"; n=0; while [ $n -lt 100 ] && [ ! -e "$t/ended" ] && ! grep -Eq '"id": ?2[,}]' "$t/out"; do sleep 0.25; n=$((n + 1)); done; } 2>/dev/null | { "$p" "$@" > "$t/out" 2> "$t/err"; : > "$t/ended"; }
-  grep -E '"id": ?2[,}]' "$t/out"
+  { printf '%s\\n' "$lines"; n=0; while [ $n -lt 100 ] && [ ! -e "$t/ended" ] && ! grep -Eq '"id": ?2[,}]' "$t/out"; do sleep 0.25; n=$((n + 1)); done
+    case $lines in *'"id":3,'*) n=0; while [ $n -lt 20 ] && [ ! -e "$t/ended" ] && ! grep -Eq '"id": ?3[,}]' "$t/out"; do sleep 0.25; n=$((n + 1)); done ;; esac; } 2>/dev/null | { "$p" "$@" > "$t/out" 2> "$t/err"; : > "$t/ended"; }
+  grep -E '"id": ?[23][,}]' "$t/out"
 else
   "$p" "$@" < /dev/null 2> "$t/err"
 fi
