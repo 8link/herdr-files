@@ -2,7 +2,7 @@
 
 ## Not released yet
 
-- **Agents:** a **Usage** button shows what all agents tell about their usage in one place: limits, where Claude Code's usage comes from, and Codex's tokens for each day.
+- **Agents:** a **Usage** button shows what all agents tell about their usage in one place: limits, where Claude Code's usage comes from, and Codex's tokens for each day. **Auto refresh** reads it again every 10 minutes while the window is open, or as often as you choose.
 
 ## 0.1.0
 

@@ -10,7 +10,7 @@ import { connect, disconnect, isReady, hasRule, save, canSave, RULE } from "./ag
 import { inventory, sessionsOf } from "./inventory.js";
 import { usageOf, tellsUsage, until, lastDays, countText } from "./usage.js";
 import { machine, agentsHost, CHANGED } from "./agents-button.js";
-import { inPanel, stayInPanel, passedOn, keepWindow, gone, hidePanel, measured, sizeOf, resizable, ROOM, BARE, dockButton, headButton, closeButton, refreshButton, titleBar, patience } from "./dock.js";
+import { inPanel, stayInPanel, passedOn, keepWindow, gone, hidePanel, panelShows, measured, sizeOf, resizable, ROOM, BARE, dockButton, headButton, closeButton, refreshButton, titleBar, patience } from "./dock.js";
 
 const MONO = "Geist Mono", SIDE = 272;
 const SIZE = { key: "herdr-files.size.agents", start: { width: 900, height: 640 }, least: { width: 420, height: 400 } };
@@ -18,6 +18,10 @@ const SIZE = { key: "herdr-files.size.agents", start: { width: 900, height: 640 
 const VIEW = "herdr-files.agents.view";
 // What the agents said last: opening the window again within a minute does not ask again.
 const USAGE = new Map(), FRESH = 60000;
+// How often an open window asks by itself, in minutes. 0: never.
+const EVERY = "herdr-files.agents.every", TIMES = [[0, "Off"], [5, "5 minutes"], [10, "10 minutes"], [30, "30 minutes"], [60, "1 hour"]];
+const every = () => { const saved = shared(EVERY); return TIMES.some(([n]) => n === saved) ? saved : 10; };
+const clock = (at) => { const d = new Date(at); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; };
 const message = (e) => String(e?.message ?? e);
 const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
@@ -40,6 +44,7 @@ export default class Agents extends View {
     this.reset();
     if (checking()) return;
     this.calm = patience(cx);
+    cx.spawn(async (cx) => { for (let last = null; ; await cx.sleep(5000)) last = this.tick(cx, last); });
     if (this.docked) return stayInPanel("herdr-files-agents", this, cx);
     if (this.moved = passedOn("herdr-files-agents", cx)) return;
     keepWindow("herdr-files-agents", this, cx);
@@ -51,9 +56,20 @@ export default class Agents extends View {
     this.found = null;        // from inventory()
     this.at = null;           // the shown agent's id, or "links" for how they reach each other
     this.file = null;         // the open file: { path, name, old, first, crlf, bom, editor, fixed, dirty, asking, clash }
+    this.menu = false;        // whether the choice of how often to ask shows
     this.busy = null;
     this.error = null;
     this.note = null;
+  }
+
+  // Every few seconds: asks again when it is time. Not while the panel is hidden or shows something else.
+  tick(cx, last) {
+    if (this.moved || !this.found || this.busy || (this.docked && panelShows() !== "herdr-files-agents")) return last;
+    const minutes = every(), now = Math.floor(Date.now() / 60000);
+    if (minutes) this.ask(cx, minutes * 60000);
+    // The time left until a limit resets changes too.
+    if (now !== last) cx.notify();
+    return now;
   }
 
   get free() { return !this.busy && !this.file; }
@@ -76,24 +92,26 @@ export default class Agents extends View {
 
   keepView() { setShared(VIEW, { at: this.at, tab: this.tab, all: this.all }); }
 
-  look(cx, again = false) { this.work(cx, "Looking…", null, (cx) => this.ask(cx, again)); }
+  look(cx, again = false) { this.work(cx, "Looking…", null, (cx) => this.ask(cx, again ? 0 : FRESH)); }
 
-  // Asks each agent for its limits, all at once. The window does not wait for it.
-  ask(cx, again) {
+  // Asks each agent for its limits, all at once, unless it did so less than `age` ago. The window does not wait for it.
+  ask(cx, age) {
+    let any = false;
     const host = agentsHost(this.calm);
     for (const a of this.found?.agents ?? []) {
       const key = `${this.on ?? ""}|${a.id}`, was = USAGE.get(key);
-      if (!tellsUsage(a.key) || !a.program || (was?.busy && was.by === this) || (!again && was && !was.busy && Date.now() - was.at < FRESH)) continue;
+      if (!tellsUsage(a.key) || !a.program || (was?.busy && was.by === this) || (was && !was.busy && Date.now() - was.at < age)) continue;
       // One that is busy for a window closed meanwhile never gets its answer.
       const now = { ...was, by: this, busy: true, at: Date.now() };
       USAGE.set(key, now);
+      any = true;
       cx.spawn(async (cx) => {
         try { Object.assign(now, { said: await usageOf(host, this.on, a), error: null }); } catch (e) { Object.assign(now, { said: null, error: message(e) }); }
-        Object.assign(now, { busy: false, at: Date.now() });
+        Object.assign(now, { busy: false, at: Date.now(), read: Date.now() });
         cx.notify();
       });
     }
-    cx.notify();
+    if (any) cx.notify();
   }
 
   // Does something, or nothing, then looks again. The commands of a window that opens have to start at once: after an
@@ -401,13 +419,29 @@ export default class Agents extends View {
         .child(button("file-drop", "Discard them", true, true, (cx) => this.leave(cx, file.asking, true)))));
 
     const pane = file ? filePane() : this.all && found ? usagePane() : links && this.linked.length ? linksPane() : agent ? agentPane(agent) : div().p(8).text_color(t.dim).child(found ? "Nothing to show." : this.busy ?? "");
+    // For both the list and the usage of all, as both show how much is used.
+    const asked = agents.filter((a) => tellsUsage(a.key) && a.program), read = Math.max(0, ...asked.map((a) => usage(a)?.read ?? 0)), often = every();
+    const foot = () => h_flex().flex_none().h(26).gap(8).items_center()
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(asked.some((a) => usage(a)?.busy) ? "Reading usage…" : read ? `Usage read at ${clock(read)}` : ""))
+      .child(hold(h_flex().id("agents-every")).h(26).px(9).gap(6).flex_none().items_center().rounded(7).border_1().border_color(t.border).bg(t.raised).text_size(12).cursor_pointer()
+        .accessibility_label("Auto refresh").tooltip("How often usage is read again while this window is open").hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.menu = true; cx.notify(); })
+        .child(div().text_color(t.muted).child("Auto refresh:")).child(TIMES.find(([n]) => n === often)[1]).child(glyph("chevron", 12, t.muted)));
+    const choose = () => div().id("agents-menu-back").absolute().top(0).left(0).size_full()
+      .on_scroll_wheel((_e, cx) => cx.stop_propagation())
+      .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.menu = false; cx.notify(); })
+      .child(hold(v_flex().id("agents-menu")).absolute().right(pad).bottom(pad + 30).w(150).p(5).rounded(9).border_1().border_color(t.border).bg(t.popover).shadow_lg()
+        .children(TIMES.map(([n, label]) => h_flex().id(`every-${n}`).h(28).flex_none().px(9).items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => { setShared(EVERY, n); this.menu = false; cx.notify(); })
+          .child(div().flex_1().child(label)).when(n === often, (el) => el.child(glyph("check", 11, t.accent))))));
+
     const frame = (el) => (docked ? measured(el, this) : resizable(el, this, SIZE));
-    return frame(v_flex().id("herdr-files-agents-window")).track_focus(this.handle).p(pad).gap(docked ? 10 : 12).text_size(13).text_color(t.foreground)
+    return frame(v_flex().id("herdr-files-agents-window")).track_focus(this.handle).relative().p(pad).gap(docked ? 10 : 12).text_size(13).text_color(t.foreground)
       .on_key_down((e, cx) => {
         if (file && e.key === "s" && (e.modifiers?.control || e.modifiers?.platform)) { cx.stop_propagation(); return this.save(cx); }
         if (e.key !== "escape") return;
         cx.stop_propagation();
-        if (file) this.leave(cx);
+        if (this.menu) { this.menu = false; cx.notify(); }
+        else if (file) this.leave(cx);
         else if (!docked) close();
       })
       .child(titleBar(h_flex().id("agents-title"), "herdr-files-agents", () => this.about(), this.wait).flex_none().items_center().gap(8)
@@ -419,13 +453,15 @@ export default class Agents extends View {
             this.all = !this.all;
             this.keepView();
             // Anew only if it was a while ago.
-            if (this.all && this.found) this.ask(cx, false);
+            if (this.all && this.found) this.ask(cx, FRESH);
           })))
         .children([refreshButton("agents-again", idle && !file, (cx) => this.look(cx, true), narrow), dockButton("herdr-files-agents", () => this.about(), this.wait, bare),
           closeButton("agents-close", (cx) => (docked ? close() : this.quit(cx)), bare)].filter(Boolean)))
       .child((narrow ? v_flex() : h_flex()).flex_1().min_h(0).rounded(9).border_1().border_color(t.border).overflow_hidden()
         .when((!narrow || !file) && (file || !this.all), (el) => el.child(side)).child(div().flex_1().min_w(0).min_h(0).when(!narrow, (el) => el.h_full()).px(8).py(10).child(pane)))
       .when(Boolean(this.error ?? this.note), (el) => el.child(div().flex_none().text_color(this.error ? t.ansi1 : t.ansi2).child(this.error ?? this.note)))
-      .when(Boolean(this.busy) && Boolean(found), (el) => el.child(div().flex_none().text_color(t.dim).child(this.busy)));
+      .when(Boolean(this.busy) && Boolean(found), (el) => el.child(div().flex_none().text_color(t.dim).child(this.busy)))
+      .when(!file && asked.length > 0, (el) => el.child(foot()))
+      .when(this.menu && !file, (el) => el.child(choose()));
   }
 }

@@ -31,7 +31,9 @@ Skills and hooks that come with Codex plugins are not shown.
 An agent that tells nothing is left out. If one is missing that you expected, its own **Usage** tab says why.
 
 It works for Claude Code, Codex, Grok and Hermes. Each is asked with its own command, which uses none of your limit; herdr-files reads no keys.
-With several Claude accounts (`~/.claude`, `~/.claude-two`), each is asked separately. It asks when you open the window (at most once a minute) and when you press **Refresh**.
+With several Claude accounts (`~/.claude`, `~/.claude-two`), each is asked separately. It asks when you open the window (at most once a minute), when you press **Refresh**, and by itself every 10 minutes.
+
+**Auto refresh** at the bottom of the window changes that: **Off**, 5, 10 or 30 minutes, or 1 hour. It works only while the window shows, and the time of the last reading is beside it.
 
 When you save a file, the version before goes to `~/.local/state/herdr-files/backups` on that machine (`%LOCALAPPDATA%\herdr-files\backups` on Windows).
 The last 50 are kept. If something else changed the file while you edited it, the window asks which version to keep.
