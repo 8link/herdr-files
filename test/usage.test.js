@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
-import { claudeUsage, claudeTime, codexUsage, grokUsage, hermesUsage, usageOf, tellsUsage, until, passed, lastDays, countText } from "../mods/herdr-files-agents/usage.js";
+import { claudeUsage, claudeTime, codexUsage, grokUsage, hermesUsage, usageOf, tellsUsage, until, passed, again, kept, clock, lastDays, countText } from "../mods/herdr-files-agents/usage.js";
 
 const run = (cmd, args, env) => new Promise((resolve, reject) => execFile(cmd, args, { env, maxBuffer: 1e8 }, (e, stdout, stderr) => (e && typeof e.code !== "number" ? reject(e) : resolve({ code: e?.code ?? 0, stdout, stderr }))));
 const now = Date.UTC(2026, 11, 29, 17), H = 3600000;
@@ -72,4 +72,12 @@ test("asks each account, and ends the program", { skip: process.platform === "wi
     await assert.rejects(ask("claude", ".claude", null), /not found/);
     assert.ok(tellsUsage("grok") && !tellsUsage("opencode"));
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test("asks an agent that did not answer again sooner, and keeps its last answer", () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 20].map((n) => again(n, 600000) / 60000), [10, 1, 2, 4, 8, 10, 10]);
+  const days = Array.from({ length: 90 }, (_, i) => ({ date: String(i), tokens: i }));
+  assert.deepEqual(kept({ said: { limits: [], tokens: { total: 1, days } }, read: 5, busy: true }), { said: { limits: [], tokens: { total: 1, days: days.slice(-31) } }, read: 5 });
+  const now = new Date(2026, 11, 31, 16, 3).getTime();
+  assert.deepEqual([clock(now, now), clock(now - 86400000, now)], ["16:03", "Dec 30, 16:03"]);
 });

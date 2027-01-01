@@ -44,8 +44,10 @@ for (const windows of [false, true])
       put(".codex/app-server-daemon/daemon.pid", "");
       put(".config/opencode/opencode.json", "{}");
       put(".grok/config.toml", "");
+      put(".pi/agent/CLAUDE.md", "Pi reads this\n");
       const before = await agentsOf(host, null);
-      assert.deepEqual(before.map((a) => a.name), ["Claude Code", "Claude Code (~/.claude-two)", "Codex", "OpenCode", "Grok"]);
+      assert.deepEqual(before.map((a) => a.name), ["Claude Code", "Claude Code (~/.claude-two)", "Codex", "OpenCode", "Grok", "Pi"]);
+      assert.equal(before[5].ruleFile, ".pi/agent/CLAUDE.md");
       assert.ok(!before.some(isReady));
       assert.equal(before[2].server, "on");
       // OpenCode reads Claude's file as long as it has none.
@@ -60,6 +62,7 @@ for (const windows of [false, true])
       assert.ok(!fs.existsSync(at(".config/opencode/AGENTS.md")));
       assert.equal(fs.readFileSync(at(".agents/skills/herdr-core/SKILL.md"), "utf8"), SKILL);
       const text = fs.readFileSync(at(".claude/CLAUDE.md"), "utf8");
+      assert.ok(fs.readFileSync(at(".pi/agent/CLAUDE.md"), "utf8").startsWith("Pi reads this\n") && !fs.existsSync(at(".pi/agent/AGENTS.md")));
       await connect(host, null);
       assert.equal(fs.readFileSync(at(".claude/CLAUDE.md"), "utf8"), text);
 

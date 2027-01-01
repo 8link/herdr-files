@@ -5,13 +5,14 @@
 import { agentsOf, onWindows, sh, powershell, check, quote } from "./agents.js";
 
 /** By Herdr's key for the program: its name and the command that starts it. Of those without `reads`
- *  only the program is known. `signs`: files that show it was used, as its folder alone does not. */
+ *  only the program is known. `common`: other programs have that name too, so it counts only with the agent's folder. `signs`: files that show it was used, as its folder alone does not. */
 export const KNOWN = {
   claude: { name: "Claude Code", command: "claude", reads: claude },
   codex: { name: "Codex", command: "codex", reads: codex },
   opencode: { name: "OpenCode", command: "opencode", reads: opencode },
   grok: { name: "Grok", command: "grok", reads: grok },
   hermes: { name: "Hermes", command: "hermes", reads: hermes },
+  pi: { name: "Pi", command: "pi", reads: pi, common: true },
   gemini: { name: "Gemini CLI", command: "gemini", reads: gemini, signs: [".gemini/settings.json", ".gemini/GEMINI.md"] },
   copilot: { name: "Copilot CLI", command: "copilot", reads: copilot, signs: [".copilot/config.json", ".copilot/copilot-instructions.md"] },
   antigravity: { name: "Antigravity", command: "agy" },
@@ -26,7 +27,9 @@ export const KNOWN = {
 // `has(path)`: whether there is such a file.
 // Resolves with { files: [{ path, scope, create, only }], rules: [[folder, ending, scope]], skills: [[folder, depth, scope, source]],
 // hooks: [[kind, path, scope]] }. `create`: worth offering when it is missing. `only`: just to look at.
-// Hook kinds: "json" a file with hooks in it, "jsons" a folder of them, "toml", "yaml", "events" Hermes' own, "code" plugins.
+// `extensions`: what it has in place of hooks, as Pi does.
+// Hook kinds: "json" a file with hooks in it, "jsons" a folder of them, "toml", "yaml", "events" Hermes' own, "code" plugins,
+// "extensions" a folder of Pi's, "packages" its settings, of which only the packages and extensions named there are taken.
 const first = (paths, has) => paths.find(has) ?? paths.at(-1);
 const user = (path) => ({ path, scope: "user", create: true });
 const each = (folders, names, scope = "project") => folders.flatMap((d) => names.map((n) => ({ path: `${d}/${n}`, scope })));
@@ -96,6 +99,20 @@ function hermes(at) {
   };
 }
 
+function pi(at) {
+  const own = `${at.home}/.pi/agent`, here = at.tree.at(-1), names = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"];
+  const mine = names.map((n) => `${own}/${n}`).find(at.has) ?? `${own}/AGENTS.md`;
+  const project = at.base ? nearest(at, names, at.above).map((f) => (f.create ? { ...f, path: `${at.base}/AGENTS.md` } : f)) : [];
+  // These replace or add to its own prompt: the project's instead of the user's.
+  const prompts = ["SYSTEM.md", "APPEND_SYSTEM.md"].flatMap((n) => (here && at.has(`${here}/.pi/${n}`) ? [{ path: `${here}/.pi/${n}`, scope: "project" }] : at.has(`${own}/${n}`) ? [{ path: `${own}/${n}`, scope: "user" }] : []));
+  return {
+    files: [user(mine), ...project, ...prompts],
+    skills: [[`${own}/skills`, 3, "user"], [`${at.home}/.agents/skills`, 3, "user"], ...(here ? [[`${here}/.pi/skills`, 3, "project"]] : []), ...inTree(at, ".agents/skills", 3)],
+    hooks: [["extensions", `${own}/extensions`, "user"], ["packages", `${own}/settings.json`, "user"], ...(here ? [["extensions", `${here}/.pi/extensions`, "project"], ["packages", `${here}/.pi/settings.json`, "project"]] : [])],
+    extensions: true,
+  };
+}
+
 function gemini(at) {
   const own = `${at.home}/.gemini`;
   return {
@@ -131,7 +148,7 @@ async function survey(host, on, cwd) {
 Say 'home' $h ''; $c = ${quote(cwd ?? "")}
 if ($c -and [IO.Directory]::Exists($c)) { $c = [IO.Path]::GetFullPath($c); Say 'cwd' $c ''
   for ($d = $c; $d; $d = [IO.Path]::GetDirectoryName($d)) { if ([IO.Directory]::Exists("$d/.git") -or [IO.File]::Exists("$d/.git")) { Say 'root' $d ''; break } } }
-$env:PATH += ";$h\\.local\\bin;$env:APPDATA\\npm;$h\\.bun\\bin;$h\\.opencode\\bin;$h\\.grok\\bin"
+$env:PATH += ";$h\\.local\\bin;$env:APPDATA\\npm;$h\\.bun\\bin;$h\\.opencode\\bin;$h\\.grok\\bin;$h\\.pi\\agent\\bin"
 foreach ($n in ${commands.map(quote).join(", ")}) { $g = Get-Command $n -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1; if ($g) { Say 'program' $n $g.Source } }
 [Console]::Out.Write($o.ToString())`)
     : await sh(host, on, `say() { printf '%s\\0%s\\0%s\\0' "$1" "$2" "$3"; }
@@ -146,7 +163,7 @@ if [ -n "$1" ] && c=$(CDPATH= cd -- "$1" 2>/dev/null && pwd -P); then
 fi
 shift
 # A command run over SSH often does not get the PATH of the user's shell.
-for d in "$HOME"/.local/bin "$HOME"/bin "$HOME"/.opencode/bin "$HOME"/.grok/bin "$HOME"/.bun/bin "$HOME"/.cargo/bin "$HOME"/.npm-global/bin "$HOME"/.volta/bin "$HOME"/.local/share/pnpm "$HOME"/Library/pnpm "$HOME"/.nvm/versions/node/*/bin /usr/local/bin /opt/homebrew/bin /snap/bin; do PATH=$PATH:$d; done
+for d in "$HOME"/.local/bin "$HOME"/bin "$HOME"/.opencode/bin "$HOME"/.grok/bin "$HOME"/.pi/agent/bin "$HOME"/.bun/bin "$HOME"/.cargo/bin "$HOME"/.npm-global/bin "$HOME"/.volta/bin "$HOME"/.local/share/pnpm "$HOME"/Library/pnpm "$HOME"/.nvm/versions/node/*/bin /usr/local/bin /opt/homebrew/bin /snap/bin; do PATH=$PATH:$d; done
 for n; do p=$(command -v "$n" 2>/dev/null) && [ -x "$p" ] && say program "$n" "$p"; done
 exit 0`, [cwd ?? "", ...commands]), "Cannot look for the agents");
   const seen = { home: null, cwd: null, root: null, programs: new Map() };
@@ -290,6 +307,7 @@ const folderOf = (path) => path.slice(0, path.lastIndexOf("/"));
  * The agents of a machine: { agents, home, project }, `project` the folder read as one, or null. An agent is
  * { id, key, name, program, setup, instructions, skills, hooks, problems }:
  * `program`: where its command is, or null. `setup`: from agentsOf, or null where herdr-core's part is not handled.
+ * `extensions`: whether its hooks are extensions.
  * instructions: [{ path, scope, size, only }], `size` null if it is still to be made. skills: [{ name, description, path, scope, source }].
  * hooks: [{ event, matcher, run, path, scope, source, off }]. These three are null for an agent whose files are not known.
  */
@@ -313,7 +331,7 @@ export async function inventory(host, on, cwd) {
 
   const agents = [];
   for (const [key, a] of Object.entries(KNOWN)) {
-    const mine = setups.filter((s) => s.key === key), program = programs.get(a.command) ?? null;
+    const mine = setups.filter((s) => s.key === key), program = (!a.common || mine.length ? programs.get(a.command) : null) ?? null;
     if (!mine.length && !program && !a.signs?.some((f) => has(`${home}/${f}`))) continue;
     for (const setup of mine.length ? mine : [null]) {
       const folder = key === "claude" && setup ? folderOf(setup.ruleFile) : undefined;
@@ -322,11 +340,12 @@ export async function inventory(host, on, cwd) {
   }
 
   const asks = new Map(), ask = (kind, path) => asks.set(`${kind}|${path}`, [kind, path]);
-  const asked = { json: "text", jsons: "texts:.json", toml: "toml", yaml: "yaml", events: "texts:HOOK.yaml" };
+  const asked = { json: "text", jsons: "texts:.json", toml: "toml", yaml: "yaml", events: "texts:HOOK.yaml", packages: "text" };
   for (const { plan } of agents) if (plan) {
     for (const [folder, ending] of plan.rules ?? []) ask(`list:${ending}`, folder);
     for (const [folder, depth] of plan.skills) ask(`skills${depth}`, folder);
-    for (const [kind, path] of plan.hooks) if (kind === "code") for (const e of [".js", ".ts", ".mjs"]) ask(`list:${e}`, path); else ask(asked[kind], path);
+    for (const [kind, path] of plan.hooks) if (kind === "code") for (const e of [".js", ".ts", ".mjs"]) ask(`list:${e}`, path);
+      else if (kind === "extensions") for (const e of [".js", ".ts", "package.json"]) ask(`list:${e}`, path); else ask(asked[kind], path);
     if (plan.plugins) { ask("text", `${plan.plugins}/plugins/installed_plugins.json`); ask("skills5", `${plan.plugins}/plugins/synced`); ask("texts:hooks.json", `${plan.plugins}/plugins/synced`); }
   }
   const found = await gather(host, on, [...asks.values()]);
@@ -344,7 +363,7 @@ export async function inventory(host, on, cwd) {
   const plugged = new Map(agents.flatMap(({ plan }) => plan?.installed ?? []).flatMap((p) => [[`s${p.path}`, ["skills1", `${p.path}/skills`]], [`h${p.path}`, ["text", `${p.path}/hooks/hooks.json`]]]));
   found.push(...await gather(host, on, [...plugged.values()]));
 
-  return { home, project: base, agents: agents.map(({ plan, ...agent }) => (plan ? { ...agent, ...filled(plan, found, sizes) } : { ...agent, instructions: null, skills: null, hooks: null, problems: [] })) };
+  return { home, project: base, agents: agents.map(({ plan, ...agent }) => (plan ? { ...agent, extensions: plan.extensions === true, ...filled(plan, found, sizes) } : { ...agent, instructions: null, skills: null, hooks: null, problems: [] })) };
 }
 
 // The plan with what was found.
@@ -381,6 +400,8 @@ function filled(plan, found, sizes) {
     if (kind === "skill" && within(path, folder) && depth(path, folder) >= 0 && depth(path, folder) < most) skill(path, text, scope, source);
   for (const [how, place, scope] of plan.hooks) for (const [kind, path, text] of found) {
     if (how === "code") { if (kind === "file" && folderOf(path) === place) parsed(path, scope, null, () => ({ hooks: [{ event: "Plugin", matcher: "", run: nameOf(path) }] })); }
+    else if (how === "extensions") { if (kind === "file" && extension(path, place, found)) parsed(path, scope, null, () => ({ hooks: [{ event: "Extension", matcher: "", run: extension(path, place, found) }] })); }
+    else if (how === "packages") { if (kind === "text" && path === place && text.trim()) parsed(path, scope, null, () => ({ hooks: packagesOf(text) })); }
     else if (how === "jsons" ? kind === "text" && folderOf(path) === place : how === "events" ? kind === "text" && within(path, place) : kind === (how === "json" ? "text" : how) && path === place)
       parsed(path, scope, null, () => (how === "toml" ? { hooks: tomlHooks(text) } : how === "yaml" ? { hooks: yamlHooks(text) } : how === "events" ? { hooks: [{ event: eventsOf(text), matcher: "", run: `${folderOf(path)}/handler.py` }] } : text.trim() ? jsonHooks(text) : { hooks: [] }));
     if (kind === "failed" && path === place) problems.push(`${path}: ${text.trim()}`);
@@ -399,6 +420,23 @@ function filled(plan, found, sizes) {
   }
   skills.sort((a, b) => (a.scope === "project" ? 0 : 1) - (b.scope === "project" ? 0 : 1) || a.name.localeCompare(b.name));
   return { instructions, skills, hooks, problems: [...new Set(problems)] };
+}
+
+// The name of the extension of Pi a file starts: one right in the folder, or a folder in it with an index file or a package's.
+function extension(path, place, found) {
+  const parts = within(path, place) ? path.slice(place.length + 1).split("/") : [], [name, file] = parts;
+  if (parts.length === 1) return /\.(js|ts)$/.test(name) ? name : null;
+  const starts = ["package.json", "index.ts", "index.js"];
+  if (parts.length !== 2 || name === "node_modules" || !starts.includes(file)) return null;
+  // Once for each folder.
+  return starts.find((f) => found.some(([kind, p]) => kind === "file" && p === `${place}/${name}/${f}`)) === file ? `${name}/` : null;
+}
+
+function packagesOf(text) {
+  const all = JSON.parse(text.replace(/^\ufeff/, "")), named = (x) => (typeof x === "string" ? x : x?.source);
+  // An address may have a password in it.
+  const list = (x, event) => (Array.isArray(x) ? x.map(named).filter((s) => typeof s === "string" && !/^[-!]/.test(s)).map((s) => ({ event, matcher: "", run: s.replace(/\/\/[^/@]*@/, "//") })) : []);
+  return [...list(all?.packages, "Package"), ...list(all?.extensions, "Extension")];
 }
 
 const eventsOf = (text) => [...text.matchAll(/^\s*-\s*([\w:*]+)\s*$/gm)].map((m) => m[1]).join(", ") || "Event";

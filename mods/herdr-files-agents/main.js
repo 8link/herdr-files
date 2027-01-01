@@ -8,7 +8,7 @@ import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
 import { props, closeOverlay, theme, checking, shared, setShared, focused, terminals } from "herdr";
 import { connect, disconnect, isReady, hasRule, save, canSave, RULE } from "./agents.js";
 import { inventory, sessionsOf } from "./inventory.js";
-import { usageOf, tellsUsage, until, passed, lastDays, countText } from "./usage.js";
+import { usageOf, tellsUsage, until, passed, lastDays, countText, again, kept, clock, KEEP } from "./usage.js";
 import { machine, agentsHost, CHANGED } from "./agents-button.js";
 import { inPanel, stayInPanel, passedOn, keepWindow, gone, hidePanel, panelShows, measured, sizeOf, resizable, ROOM, BARE, dockButton, headButton, closeButton, refreshButton, titleBar, patience } from "./dock.js";
 
@@ -18,11 +18,19 @@ const SIZE = { key: "herdr-files.size.agents", start: { width: 900, height: 640 
 const VIEW = "herdr-files.agents.view";
 // What the agents said last: opening the window again within a minute does not ask again.
 const USAGE = new Map(), FRESH = 60000;
+// The last answer of each, which outlives Herdr: shown while an agent does not answer.
+const LAST = "herdr-files.agents.usage";
+function usageFor(key) {
+  if (!USAGE.has(key)) {
+    const last = shared(LAST)?.[key];
+    if (last?.said && Date.now() - last.read < KEEP) USAGE.set(key, { ...last, at: last.read, busy: false, error: null, fails: 0 });
+  }
+  return USAGE.get(key);
+}
 // How often an open window asks by itself, in minutes. 0: never.
 const EVERY = "herdr-files.agents.every", TIMES = [[0, "Off"], [5, "5 minutes"], [10, "10 minutes"], [30, "30 minutes"], [60, "1 hour"]];
 const every = () => { const saved = shared(EVERY); return TIMES.some(([n]) => n === saved) ? saved : 10; };
 const GROW = 700;
-const clock = (at) => { const d = new Date(at); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; };
 const message = (e) => String(e?.message ?? e);
 const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
@@ -123,15 +131,21 @@ export default class Agents extends View {
     let any = false;
     const host = agentsHost(this.calm);
     for (const a of this.found?.agents ?? []) {
-      const key = `${this.on ?? ""}|${a.id}`, was = USAGE.get(key);
-      if (!tellsUsage(a.key) || !a.program || (was?.busy && was.by === this) || (was && !was.busy && Date.now() - was.at < age)) continue;
+      const key = `${this.on ?? ""}|${a.id}`, was = usageFor(key);
+      if (!tellsUsage(a.key) || !a.program || (was?.busy && was.by === this) || (was && !was.busy && Date.now() - was.at < again(was.fails, age))) continue;
       // One that is busy for a window closed meanwhile never gets its answer.
       const now = { ...was, by: this, busy: true, at: Date.now() };
       USAGE.set(key, now);
       any = true;
       cx.spawn(async (cx) => {
-        try { Object.assign(now, { said: await usageOf(host, this.on, a), error: null }); } catch (e) { Object.assign(now, { said: null, error: message(e) }); }
-        Object.assign(now, { busy: false, at: Date.now(), read: Date.now() });
+        try {
+          Object.assign(now, { said: await usageOf(host, this.on, a), error: null, fails: 0, read: Date.now() });
+          setShared(LAST, { ...Object.fromEntries(Object.entries(shared(LAST) ?? {}).filter(([, l]) => Date.now() - l.read < KEEP)), [key]: kept(now) });
+        } catch (e) {
+          Object.assign(now, { error: message(e), fails: (was?.fails ?? 0) + 1 });
+          if (now.said && Date.now() - now.read > KEEP) now.said = null;
+        }
+        Object.assign(now, { busy: false, at: Date.now() });
         if (!was?.said) this.grow(cx, [a.id]);
         cx.notify();
       });
@@ -289,12 +303,14 @@ export default class Agents extends View {
     const agent = agents.find((a) => a.id === this.at) ?? (this.at === "links" ? null : agents[0] ?? null), links = this.at === "links";
     const go = (id, cx) => this.leave(cx, () => { this.at = id; this.note = this.error = null; this.keepView(); });
 
-    const usage = (a) => USAGE.get(`${this.on ?? ""}|${a.id}`);
+    const usage = (a) => usageFor(`${this.on ?? ""}|${a.id}`);
+    // An old answer may be from before a reset.
+    const over = (l) => Boolean(l.resets) && l.resets < Date.now();
     const alarm = (used, calm) => (used >= 95 ? t.ansi1 : used >= 80 ? t.ansi3 : calm);
     // The limit that is closest to its end.
-    const most = (a) => (usage(a)?.said?.limits ?? []).reduce((m, l) => (!m || l.used > m.used ? l : m), null);
+    const most = (a) => (usage(a)?.said?.limits ?? []).filter((l) => !over(l)).reduce((m, l) => (!m || l.used > m.used ? l : m), null);
     const percent = (l) => `${l.used > 0 && l.used < 1 ? "<1" : Math.floor(l.used)}%`;
-    const resets = (l) => (l.resets ? `resets ${until(l.resets)}` : l.says ?? "");
+    const resets = (l) => (over(l) ? "has reset since then" : l.resets ? `resets ${until(l.resets)}` : l.says ?? "");
     // Another settings folder of the same agent is another account: "Claude Code (~/.claude-two)".
     const named = (a) => /^(.*) \((~\/.*)\)$/.exec(a.name)?.slice(1) ?? [a.name, null];
 
@@ -330,7 +346,7 @@ export default class Agents extends View {
       const u = usage(a), since = this.growing.get(a.id), grown = since === undefined ? 1 : 1 - (1 - Math.min(1, (Date.now() - since) / GROW)) ** 3;
       // When it resets: the circle is full by then.
       const reset = (l, i) => {
-        const part = passed(l);
+        const part = over(l) ? null : passed(l);
         return h_flex().gap(7).items_center().text_size(12).text_color(t.muted)
           .when(part !== null, (el) => el.child(div().id(`reset-${a.id}-${i}`).flex_none().tooltip(`${Math.floor(part * 100)}% of the time until the reset has passed`).child(ring(16, part * grown, t.ansi2, t.selected))))
           .child(div().min_w(0).truncate().child(says(l)));
@@ -340,6 +356,7 @@ export default class Agents extends View {
       const { tokens } = said ?? {}, days = tokens?.days.length ? lastDays(tokens.days, 30) : [], top = Math.max(1, ...days.map((d) => d.tokens)), sum = (n) => countText(days.slice(-n).reduce((s, d) => s + d.tokens, 0));
       const step = Math.min(18, Math.floor(room / 30));
       return [
+        ...(said && u.error ? [h_flex().id(`old-${a.id}`).flex_none().px(8).py(3).text_size(12).text_color(t.ansi3).tooltip(u.error.slice(0, 300)).child(`Last read at ${clock(u.read)}. It does not answer now.`)] : []),
         ...(said?.limits ?? []).map((l, i) => (long
           ? h_flex().id(`limit-${i}`).flex_none().px(8).py(5).gap(12).items_center().child(div().w(130).flex_none().truncate().child(l.name)).child(bar(l, room - 130 - 76 - 256 - 36))
             .child(div().w(76).flex_none().whitespace_nowrap().text_color(alarm(l.used, t.foreground)).child(`${percent(l)} used`)).child(reset(l, i).w(256).flex_none())
@@ -385,14 +402,14 @@ export default class Agents extends View {
             .when(Boolean(h.source), (el) => el.child(chip(h.source))).when(h.off, (el) => el.child(chip("turned off", t.ansi3))))
           .child(div().font_family(MONO).text_size(12).child(h.run.slice(0, 600)))
           .child(div().truncate().text_size(11).text_color(t.dim).child(this.short(h.path)))))
-        .when(!a.hooks.length, (el) => el.child(div().p(8).child(quiet("No hooks. They are commands an agent runs by itself, for example when it starts."))))
+        .when(!a.hooks.length, (el) => el.child(div().p(8).child(quiet(a.extensions ? "No extensions. They are code that adds tools and commands to it, or runs by itself." : "No hooks. They are commands an agent runs by itself, for example when it starts."))))
         .children(a.problems.map((p) => div().px(8).py(4).text_size(12).text_color(t.ansi3).child(this.short(p)))),
       usage: (a) => {
         const u = usage(a), said = u?.said, room = narrow ? width - 2 * pad - 34 : width - SIDE - 2 * pad - 34;
         return scroll("agents-usage")
           .children(said1(a, room))
           .when(Boolean(said) && !tells(a), (el) => el.child(div().p(8).child(quiet("It reports no limits for this account."))))
-          .when(Boolean(u?.error) && !u.busy, (el) => el.child(div().px(8).py(4).text_color(t.ansi3).child(`Its limits could not be read: ${u.error}`)))
+          .when(Boolean(u?.error) && !(u.busy && !said), (el) => el.child(div().px(8).py(4).text_color(t.ansi3).child(`Its limits could not be read: ${u.error}`)))
           .when(!a.program, (el) => el.child(div().p(8).child(quiet("Its command was not found here, so it cannot be asked."))))
           .when(Boolean(u?.busy), (el) => el.child(div().p(8).child(quiet("Asking…"))))
           .when(Boolean(said) && !u.busy, (el) => el.child(div().px(8).pt(6).child(quiet([said.plan ? `Plan: ${said.plan}` : null, "The limits are the account's, on all computers together."].filter(Boolean).join("  ·  ")))));
@@ -405,7 +422,7 @@ export default class Agents extends View {
     };
     const about1 = (a) => [a.program ? `Installed: ${this.short(a.program)}` : a.id.startsWith("session-") ? "Found in a terminal" : "Has settings here, but its command was not found",
       ...(a.setup ? [isReady(a.setup) ? "connected to the other agents" : "not connected to the other agents"] : [])].join("  ·  ");
-    const tabs = (a) => [...(a.instructions ? [["instructions", "Instructions", a.instructions.filter((f) => f.size !== null).length], ["skills", "Skills", a.skills.length], ["hooks", "Hooks", a.hooks.length]] : []), ...(tellsUsage(a.key) ? [["usage", "Usage", most(a) ? percent(most(a)) : ""]] : []), ["terminals", "Running", running(a).length]];
+    const tabs = (a) => [...(a.instructions ? [["instructions", "Instructions", a.instructions.filter((f) => f.size !== null).length], ["skills", "Skills", a.skills.length], ["hooks", a.extensions ? "Extensions" : "Hooks", a.hooks.length]] : []), ...(tellsUsage(a.key) ? [["usage", "Usage", most(a) ? percent(most(a)) : ""]] : []), ["terminals", "Running", running(a).length]];
 
     const agentPane = (a) => {
       const all = tabs(a), tab = all.some(([id]) => id === this.tab) ? this.tab : all[0][0];

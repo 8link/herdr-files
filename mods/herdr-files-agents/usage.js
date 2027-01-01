@@ -198,7 +198,20 @@ exit 0`, [agent.program, lines.join("\n"), folder, ...args], 40000);
   }
 }
 
+/** When to ask an agent again that did not answer `fails` times in a row: after a minute, then ever later, at most after `often`. */
+export const again = (fails, often) => (fails ? Math.min(often, 60000 * 2 ** (fails - 1)) : often);
+
+/** What is kept of an answer, to show while there is no newer one, for so long at most. */
+export const KEEP = 7 * 24 * HOUR;
+export const kept = ({ said, read }) => ({ said: said.tokens ? { ...said, tokens: { ...said.tokens, days: said.tokens.days.slice(-31) } } : said, read });
+
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "15:02" of today, else "Dec 31, 15:02". */
+export function clock(at, now = Date.now()) {
+  const d = new Date(at), time = `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+  return d.toDateString() === new Date(now).toDateString() ? time : `${MONTHS[d.getMonth()]} ${d.getDate()}, ${time}`;
+}
 
 /** "in 2 d 11 h (Fri, Jan 1, 5:00)", in this computer's time. */
 export function until(at, now = Date.now()) {

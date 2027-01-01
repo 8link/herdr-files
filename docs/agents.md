@@ -15,7 +15,9 @@ Click an agent to see:
 - **Usage**: how much of the account's limits is used, and when they reset. The list shows the limit closest to its end: orange from 80%, red from 95%.
 - **Running**: its terminals in Herdr.
 
-This works for Claude Code, Codex, OpenCode, Grok, Hermes, Gemini CLI and GitHub Copilot. Others, such as Cursor, Kiro, Amp, Kimi and Antigravity, are only listed.
+Pi has **Extensions** in place of hooks: code that adds to it, and the packages named in its settings. What a package brings is not listed.
+
+This works for Claude Code, Codex, OpenCode, Grok, Hermes, Pi, Gemini CLI and GitHub Copilot. Others, such as Cursor, Kiro, Amp, Kimi and Antigravity, are only listed.
 Skills and hooks that come with Codex plugins are not shown.
 
 ## Usage of all agents
@@ -28,7 +30,8 @@ Skills and hooks that come with Codex plugins are not shown.
 - **Claude Code**: also what the last 24 hours and 7 days went to, in its own words and from this machine only.
 - **Codex**: also its tokens: today, 7 days, 30 days, in total, and a bar for each of the last 30 days. It needs a version of Codex that counts them. Days are in UTC.
 
-An agent that tells nothing is left out. If one is missing that you expected, its own **Usage** tab says why.
+If an agent does not answer, its last reading stays for up to 7 days, with the time it is from, and it is asked again after a minute, then less and less often.
+An agent that never told anything is left out. If one is missing that you expected, its own **Usage** tab says why.
 
 It works for Claude Code, Codex, Grok and Hermes. Each is asked with its own command, which uses none of your limit; herdr-files reads no keys.
 With several Claude accounts (`~/.claude`, `~/.claude-two`), each is asked separately. It asks when you open the window (at most once a minute), when you press **Refresh**, and by itself every 10 minutes.
@@ -41,12 +44,12 @@ The last 50 are kept. If something else changed the file while you edited it, th
 ## Talking to each other
 
 Agents in Herdr can pass work to each other with `hc`, the command of herdr-core. **Talking to each other** shows whether Claude Code, Codex,
-OpenCode, Grok and Hermes know that. The dot on the **Agents** button is green when all do, orange when something is missing.
+OpenCode, Grok, Hermes and Pi know that. The dot on the **Agents** button is green when all do, orange when something is missing.
 
 **Connect** sets it up, on that machine only:
 
 - It adds herdr-core's skill where it is missing.
-- It adds a short text to the instructions Claude Code, Codex and OpenCode read in every project. The window shows it in full. Your own text there stays.
+- It adds a short text to the instructions Claude Code, Codex, OpenCode and Pi read in every project. The window shows it in full. Your own text there stays.
 - It turns off Codex's `daemon_auto_start`. With it, all Codex terminals share one background server and Herdr takes them for a single terminal.
 
 Then tell Claude "give this to Codex", in any language, and it sends it to the Codex of the same workspace, or starts one. Agents read their

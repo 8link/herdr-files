@@ -52,8 +52,10 @@ export function check(r, what) {
 }
 
 const SKILL_FILE = "skills/herdr-core/SKILL.md";
-const FOLDERS = [".codex", ".grok", ".config/opencode", ".hermes"];
-const FILES = [".codex/AGENTS.md", ".codex/AGENTS.override.md", ".config/opencode/AGENTS.md", `.agents/${SKILL_FILE}`, `.codex/${SKILL_FILE}`, `.grok/${SKILL_FILE}`, `.hermes/${SKILL_FILE}`];
+const FOLDERS = [".codex", ".grok", ".config/opencode", ".hermes", ".pi/agent"];
+// What Pi reads in every project: the first of these that is there.
+const PI = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"].map((n) => `.pi/agent/${n}`);
+const FILES = [".codex/AGENTS.md", ".codex/AGENTS.override.md", ".config/opencode/AGENTS.md", `.agents/${SKILL_FILE}`, `.codex/${SKILL_FILE}`, `.grok/${SKILL_FILE}`, `.hermes/${SKILL_FILE}`, `.pi/agent/${SKILL_FILE}`, ...PI];
 
 // { claude: [folders], folders: Set, files: Map of path -> text, shared }, all from the home folder.
 async function look(host, on) {
@@ -89,6 +91,8 @@ exit 0`, FILES), "Cannot look at the agents' settings");
     else if (kind === "f") seen.files.set(name, text);
     else if (kind === "s") seen.shared = { auto: name === "on", running: text === "running" };
   }
+  // Where capitals make no difference, these are one file.
+  for (const p of PI) if (p.endsWith(".MD") && seen.files.get(p) === seen.files.get(p.replace(/MD$/, "md"))) seen.files.delete(p);
   return seen;
 }
 
@@ -115,6 +119,10 @@ export async function agentsOf(host, on) {
   }
   if (folders.has(".grok")) out.push({ key: "grok", name: "Grok", skill: has(".grok", ".claude"), skillFile: `.grok/${SKILL_FILE}`, rule: null, ruleFile: null });
   if (folders.has(".hermes")) out.push({ key: "hermes", name: "Hermes", skill: has(".hermes"), skillFile: `.hermes/${SKILL_FILE}`, rule: null, ruleFile: null });
+  if (folders.has(".pi/agent")) {
+    const file = PI.find((f) => files.has(f)) ?? ".pi/agent/AGENTS.md";
+    out.push({ key: "pi", name: "Pi", skill: has(".agents", ".pi/agent"), skillFile: `.agents/${SKILL_FILE}`, rule: told(file), ruleFile: file });
+  }
   Object.defineProperty(out, "files", { value: files });
   return out;
 }

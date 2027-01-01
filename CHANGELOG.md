@@ -3,6 +3,8 @@
 ## Not released yet
 
 - **Agents:** a **Usage** button shows what all agents tell about their usage in one place: limits with a circle that fills up until the reset, where Claude Code's usage comes from, and Codex's tokens for each day. **Auto refresh** reads it again every 10 minutes while the window is open, or as often as you choose.
+- **Agents:** an agent that does not answer for a while keeps its last usage, with the time it is from, and is asked again after a minute.
+- **Agents:** Pi, with its instructions, skills and extensions. **Connect** works for it too.
 - **Transfer:** **Previews folder** is now called **Temp folder**, as its files are temporary.
 
 ## 0.1.0

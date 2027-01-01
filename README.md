@@ -91,7 +91,7 @@ All AI agents on the machine of your terminal: installed there, or running in He
 - **Instructions:** edit `CLAUDE.md`, `AGENTS.md` and others, for this project or for all. The version before is kept.
 - **Skills and hooks:** see what each agent can do, and what it runs by itself.
 - **Usage:** all agents' limits in one place, how much is used and when it resets, for Claude Code, Codex, Grok and Hermes, and the tokens Codex used each day. Several Claude accounts are shown separately. No keys are read.
-- **Talking to each other:** press **Connect**, then tell Claude “give this to Codex”, and it does. Works with Claude Code, Codex, OpenCode, Grok and Hermes.
+- **Talking to each other:** press **Connect**, then tell Claude “give this to Codex”, and it does. Works with Claude Code, Codex, OpenCode, Grok, Hermes and Pi.
 
 Gemini CLI and GitHub Copilot are supported too. Others, such as Cursor and Amp, are only listed.
 

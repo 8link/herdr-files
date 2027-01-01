@@ -86,6 +86,25 @@ for (const windows of [false, true])
       assert.deepEqual(codex.skills.map((s) => [s.name, s.scope]), [["team", "project"]]);
       assert.deepEqual(codex.hooks.map((h) => h.run), ["c"]);
 
+      // Another program may be called pi too, so that alone is not enough.
+      put("bin/pi", "#!/bin/sh\n");
+      fs.chmodSync(at("bin/pi"), 0o755);
+      assert.equal((await get(home)).by.pi, undefined);
+      put(".pi/agent/auth.json", "secret");
+      put(".pi/agent/SYSTEM.md", "s");
+      put(".pi/agent/settings.json", JSON.stringify({ apiKey: "secret", packages: ["npm:@a/b", { source: "https://me:secret@x.org/c" }], extensions: ["~/mine.ts", "-builtin:mcp"] }));
+      for (const f of ["one.ts", "readme.md", "two/index.ts", "two/lib/index.ts", "three/package.json", "three/index.js", "four/other.ts", "node_modules/index.js"]) put(`.pi/agent/extensions/${f}`);
+      put(".pi/agent/skills/x/deep/SKILL.md", "---\nname: deep\n---");
+      put("work/app/web/.pi/SYSTEM.md", "mine");
+      put("work/app/web/.pi/extensions/near.js");
+      const withPi = await get(at("work/app/web")), { pi } = withPi.by;
+      assert.match(pi.program, /bin\/pi/);
+      assert.ok(pi.extensions && !codex.extensions);
+      assert.deepEqual(shown(pi), [".pi/agent/AGENTS.md new", "work/app/AGENTS.md", "work/app/web/AGENTS.md", "work/app/web/.pi/SYSTEM.md"]);
+      assert.deepEqual(pi.skills.map((s) => s.name), ["team", "deep"]);
+      assert.deepEqual(pi.hooks.map((h) => h.run).sort(), ["https://x.org/c", "near.js", "npm:@a/b", "one.ts", "three/", "two/", "~/mine.ts"]);
+      assert.ok(!JSON.stringify(withPi).includes("secret"));
+
       // With a CLAUDE.md it does not read AGENTS.md. In the home folder there is no project.
       put("work/app/CLAUDE.md");
       assert.deepEqual(shown((await get(at("work/app"))).by[".claude"]).slice(0, 2), [".claude/CLAUDE.md", "work/app/CLAUDE.md"]);
