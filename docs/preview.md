@@ -28,7 +28,7 @@ The file opens in your system's app for its type. The copy is read-only, and cha
 | Linux | `/tmp/herdr-files-previews-…`, with your user number |
 | macOS | `$TMPDIR/herdr-files-previews-…` |
 
-- **Previews folder** at the top of Transfer (in the panel, only its icon) opens that folder. You can delete anything in it.
+- **Temp folder** at the top of Transfer (in the panel, only its icon) opens that folder. You can delete anything in it.
 - Copies stay after you close the app. The next preview deletes those older than a day.
 - PDF, images, audio, video and office documents open in their usual app.
 - Any other text, such as scripts, settings and HTML, opens as plain text: the copy gets `.txt` added to its name. So nothing is run.

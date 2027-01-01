@@ -658,8 +658,8 @@ d=$(mktemp -d "$t/preview.XXXXXXXX") && printf %s "$d"`), "Cannot make a tempora
 /** Opens the folder all previews are in with this computer's file manager. Resolves with its path. */
 export async function openPreviews(host) {
   const outside = host.windows ? host : await windowsFromWsl(host);
-  if (outside) return check(await powershell(outside, `${WINDOWS_PREVIEWS}Invoke-Item -LiteralPath $t; $t`), "Cannot open the previews folder").stdout.trim();
-  const folder = check(await sh(host, null, `${UNIX_PREVIEWS}printf %s "$t"`), "Cannot open the previews folder").stdout;
+  if (outside) return check(await powershell(outside, `${WINDOWS_PREVIEWS}Invoke-Item -LiteralPath $t; $t`), "Cannot open the temp folder").stdout.trim();
+  const folder = check(await sh(host, null, `${UNIX_PREVIEWS}printf %s "$t"`), "Cannot open the temp folder").stdout;
   await openHere(host, folder, `No file manager could open ${folder}`);
   return folder;
 }

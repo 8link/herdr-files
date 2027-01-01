@@ -757,7 +757,7 @@ export default class FileTransfer extends View {
 
   // Where the copies are, to look at them or delete them.
   previews(cx) {
-    this.task(cx, "Opening the previews folder…", async (cx) => { this.note = `Opened ${await openPreviews(this.host(cx))}`; });
+    this.task(cx, "Opening the temp folder…", async (cx) => { this.note = `Opened ${await openPreviews(this.host(cx))}`; });
   }
 
   download(cx, names = [...this.selected]) {
@@ -1148,7 +1148,7 @@ export default class FileTransfer extends View {
       .when(!side, (el) => dropped(el))
       .child(titleBar(h_flex().id("ft-title"), "file-transfer", () => this.about(), this.wait).flex_none().items_center().gap(8)
         .child(div().flex_1().min_w(0).truncate().text_size(docked ? 14 : 15).font_semibold().child(local ? `${narrow ? "C" : "This computer: c"}hoose ${local.kind === "files" ? "what to send" : "where to save"}` : side ? "Files" : `Files on ${placeName(this.on)}${!narrow && machineAddress(this.on) ? `  ·  ${machineAddress(this.on)}` : ""}`))
-        .when(!local, (el) => el.child(headButton("ft-previews", "previews", "Previews folder", "Open the folder with the files you previewed, on this computer", narrow || size.width < 640)
+        .when(!local, (el) => el.child(headButton("ft-previews", "previews", "Temp folder", "Open the folder with the files you previewed, on this computer. The next preview deletes those older than a day", narrow || size.width < 640)
           .border_color(t.input).bg(t.raised).text_color(t.foreground)
           .when(idle, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.previews(cx))).when(!idle, (el) => el.opacity(0.45))))
         .when(!local && (docked || props()?.main === true), (el) => el.child(headButton("ft-side", "panels", "Second panel", this.wait ?? (side ? "Back to one list" : `Two lists side by side, of any two computers${docked ? ", in a floating window" : ""}`), bare || narrow)

@@ -3,6 +3,7 @@
 ## Not released yet
 
 - **Agents:** a **Usage** button shows what all agents tell about their usage in one place: limits with a circle that fills up until the reset, where Claude Code's usage comes from, and Codex's tokens for each day. **Auto refresh** reads it again every 10 minutes while the window is open, or as often as you choose.
+- **Transfer:** **Previews folder** is now called **Temp folder**, as its files are temporary.
 
 ## 0.1.0
 
